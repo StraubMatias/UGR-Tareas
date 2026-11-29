@@ -142,7 +142,7 @@ test('codigoPlanDesdeActividadSiu mapea el código V.TUCS al plan de la tecnicat
   );
 });
 
-test('parsearPlanEstudio lee notas aprobadas y omite las que están en curso', () => {
+test('parsearPlanEstudio omite En Curso sin nota y reconoce Examen aprobado', () => {
   const filaAprobada = '<tr class="materia"><td> SEGURIDAD FÍSICA (V.TUCS.1.04.1)</td><td>Materia</td><td>1</td><td>1° cuatrimestre</td><td>10 (Aprobado)</td><td>Examen</td><td></td><td></td><td></td></tr>';
   const filaCurso = '<tr class="materia"><td> CIBERDELITOS (V.TUCS.1.08.2)</td><td>Materia</td><td>1</td><td>2° cuatrimestre</td><td></td><td>En Curso</td><td></td><td></td><td></td></tr>';
   const html = `<table><tbody>${filaAprobada}${filaCurso}</tbody></table>`;
@@ -152,6 +152,36 @@ test('parsearPlanEstudio lee notas aprobadas y omite las que están en curso', (
   assert.equal(res[0].nota, 10);
   assert.equal(res[0].estado, 'aprobada');
   assert.equal(res[1].enCurso, true);
+  assert.equal(res[1].omitir, true);
+});
+
+test('parsearPlanEstudio no aprueba una materia con Origen Regularidad aunque tenga nota', () => {
+  const filas = [
+    '<tr class="materia"><td> CATEDRA (V.TUCS.1.05.1)</td><td>Materia</td><td>1</td><td>1° cuatrimestre</td><td>4,00</td><td>Regularidad</td><td></td><td></td><td></td></tr>',
+    '<tr class="materia"><td> OTRA CATEDRA (V.TUCS.1.05.2)</td><td>Materia</td><td>1</td><td>1° cuatrimestre</td><td></td><td>Regularidad</td><td></td><td></td><td></td></tr>'
+  ];
+  const res = parsearPlanEstudio(`<table><tbody>${filas.join('')}</tbody></table>`);
+  assert.equal(res.length, 2);
+  assert.equal(res[0].estado, 'cursando');
+  assert.equal(res[0].nota, 4);
+  assert.equal(res[0].omitir, false);
+  assert.equal(res[0].enCurso, true);
+  assert.equal(res[1].estado, 'cursando');
+  assert.equal(res[1].nota, null);
+  assert.equal(res[1].omitir, false);
+});
+
+test('parsearPlanEstudio solo aprueba Examen con nota aprobatoria y no aprueba exámenes desaprobadoss', () => {
+  const filas = [
+    '<tr class="materia"><td> EXAMEN APROBADO (V.TUCS.2.01.1)</td><td>Materia</td><td>2</td><td>1° cuatrimestre</td><td>4</td><td>Examen</td><td></td><td></td><td></td></tr>',
+    '<tr class="materia"><td> EXAMEN DESAPROBADO (V.TUCS.2.02.1)</td><td>Materia</td><td>2</td><td>1° cuatrimestre</td><td>3</td><td>Examen</td><td></td><td></td><td></td></tr>'
+  ];
+  const res = parsearPlanEstudio(`<table><tbody>${filas.join('')}</tbody></table>`);
+  assert.equal(res[0].estado, 'aprobada');
+  assert.equal(res[0].nota, 4);
+  assert.equal(res[0].omitir, false);
+  assert.equal(res[1].estado, 'pendiente');
+  assert.equal(res[1].nota, null);
   assert.equal(res[1].omitir, true);
 });
 
@@ -165,6 +195,27 @@ test('clasificarImportacionPlanSiu separa notas nuevas de las que ya estaban', (
   assert.equal(yaTenias.length, 1);
   assert.equal(cargadas.length, 1);
   assert.equal(cargadas[0].codigo, '1.2.1');
+});
+
+test('clasificarImportacionPlanSiu importa materias cursando aunque no tengan nota y corrige aprobadas erróneas', () => {
+  const materias = [
+    { codigoMateria: '1.1.1', nombreMateria: 'Regularidad', estado: 'cursando', nota: null, omitir: false, enCurso: true },
+    { codigoMateria: '1.2.1', nombreMateria: 'Cursada repetida', estado: 'cursando', nota: null, omitir: false, enCurso: true },
+    { codigoMateria: '1.3.1', nombreMateria: 'Examen aprobado', estado: 'aprobada', nota: 7, omitir: false, enCurso: false }
+  ];
+  const existentes = new Map([
+    ['1.1.1', { estado: 'aprobada', nota: '4' }],
+    ['1.2.1', { estado: 'cursando', nota: null }]
+  ]);
+  const { cargadas, yaTenias } = clasificarImportacionPlanSiu(materias, existentes);
+  assert.equal(cargadas.length, 2);
+  assert.equal(yaTenias.length, 1);
+  assert.equal(cargadas[0].codigo, '1.1.1');
+  assert.equal(cargadas[0].estado, 'cursando');
+  assert.equal(cargadas[0].nota, null);
+  assert.equal(cargadas[1].codigo, '1.3.1');
+  assert.equal(cargadas[1].estado, 'aprobada');
+  assert.equal(yaTenias[0].codigo, '1.2.1');
 });
 
 test('sincronizarSIU prefiere AJAX cuando tiene más filas que la página', () => {

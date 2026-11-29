@@ -49,8 +49,8 @@ export interface RespuestaSiuSync {
   exito: boolean;
   mensaje?: string;
   enCurso?: number;
-  notasCargadas?: Array<{ codigo: string; nombre: string; nota: string; estado: string }>;
-  notasYaCargadas?: Array<{ codigo: string; nombre: string; nota: string; estado: string }>;
+  notasCargadas?: Array<{ codigo: string; nombre: string; nota: string | null; estado: string }>;
+  notasYaCargadas?: Array<{ codigo: string; nombre: string; nota: string | null; estado: string }>;
 }
 
 export interface TareaActionParams {
