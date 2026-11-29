@@ -140,16 +140,27 @@ export function codigoPlanDesdeActividadSiu(textoActividad) {
 export function interpretarNotaPlanSiu(notaTexto, origenTexto) {
   const notaLimpia = String(notaTexto || '').trim();
   const origen = String(origenTexto || '').trim();
+  const combinado = `${origen} ${notaLimpia}`;
+  const match = notaLimpia.match(/(\d+(?:[.,]\d+)?)/);
+  const notaBruta = match ? parseFloat(match[1].replace(',', '.')) : null;
+  const notaValida = notaBruta != null && !Number.isNaN(notaBruta) && notaBruta >= 1 && notaBruta <= 10;
+
+  // «Regularidad» no aprueba la materia: solo indica que está cursada / regularizada.
+  if (/regularidad|regularizado|regularizada|\bregular\b/i.test(combinado)) {
+    return { omitir: false, estado: 'cursando', nota: notaValida ? notaBruta : null };
+  }
+
   if (!notaLimpia && /en\s*curso/i.test(origen)) {
     return { omitir: true, estado: 'cursando' };
   }
-  const match = notaLimpia.match(/(\d+(?:[.,]\d+)?)/);
-  if (!match) return { omitir: true, estado: 'pendiente' };
-  const nota = parseFloat(match[1].replace(',', '.'));
-  if (Number.isNaN(nota) || nota < 1 || nota > 10) return { omitir: true, estado: 'pendiente' };
+
+  if (!notaValida || notaBruta < 4) {
+    return { omitir: true, estado: 'pendiente' };
+  }
+
   let estado = 'aprobada';
-  if (/promocion/i.test(notaLimpia) || /promocion/i.test(origen)) estado = 'promocionada';
-  return { omitir: false, estado, nota };
+  if (/promocion/i.test(combinado)) estado = 'promocionada';
+  return { omitir: false, estado, nota: notaBruta };
 }
 
 export function extraerHtmlPlanEstudio(respuesta) {
@@ -194,7 +205,7 @@ export function parsearPlanEstudio(html) {
       estado: interpretacion.estado || 'pendiente',
       nota: interpretacion.nota ?? null,
       omitir: interpretacion.omitir,
-      enCurso: !interpretacion.omitir ? false : interpretacion.estado === 'cursando'
+      enCurso: interpretacion.estado === 'cursando'
     });
   });
 
@@ -207,21 +218,20 @@ export function clasificarImportacionPlanSiu(materiasPlan, progresoExistente = n
   const enCurso = materiasPlan.filter((materia) => materia.enCurso).length;
 
   for (const materia of materiasPlan) {
-    if (materia.omitir || !materia.codigoMateria || materia.nota == null) continue;
+    if (materia.omitir || !materia.codigoMateria) continue;
+    if (materia.estado !== 'cursando' && materia.nota == null) continue;
+
     const existente = progresoExistente.get(materia.codigoMateria);
-    const notaTexto = String(materia.nota).replace(',', '.');
+    const notaTexto = materia.nota == null ? null : String(materia.nota).replace(',', '.');
+    const existenteNota = existente?.nota == null ? null : String(existente.nota).replace(',', '.');
     const item = {
       codigo: materia.codigoMateria,
       nombre: materia.nombreMateria,
       nota: notaTexto,
       estado: materia.estado
     };
-    if (
-      existente
-      && ['aprobada', 'promocionada'].includes(existente.estado)
-      && String(existente.nota ?? '').replace(',', '.') === notaTexto
-      && existente.estado === materia.estado
-    ) {
+    const igual = existente && existente.estado === materia.estado && existenteNota === notaTexto;
+    if (igual) {
       yaTenias.push(item);
       continue;
     }
@@ -258,7 +268,7 @@ export async function sincronizarSIU({ cliente } = {}) {
 
     resultados.planEstudio = parsearPlanEstudio(resPlan.html);
     resultados.materiasAprobadas = resultados.planEstudio.filter(
-      (materia) => !materia.omitir && materia.codigoMateria && materia.nota != null
+      (materia) => !materia.omitir && materia.codigoMateria && materia.nota != null && ['aprobada', 'promocionada'].includes(materia.estado)
     );
     resultados.enCurso = resultados.planEstudio.filter((materia) => materia.enCurso).length;
   } catch (error) {

@@ -20,7 +20,7 @@ export default function DetalleSyncSiu({
         <p>{mensaje}</p>
         {enCurso > 0 && (
           <p className="mt-2 text-xs text-emerald-200/80">
-            {enCurso} materia(s) figuran en curso en SIU y no se importaron.
+            {enCurso} materia(s) figuran en curso en SIU.
           </p>
         )}
       </div>
@@ -30,7 +30,7 @@ export default function DetalleSyncSiu({
           <ul className="space-y-1">
             {notasCargadas.map((item) => (
               <li key={item.codigo}>
-                {item.codigo} · {item.nombre}: nota {item.nota} ({item.estado})
+                {item.codigo} · {item.nombre}: {item.nota != null ? `nota ${item.nota} ` : ''}({item.estado})
               </li>
             ))}
           </ul>
@@ -42,7 +42,7 @@ export default function DetalleSyncSiu({
           <ul className="space-y-1">
             {notasYaCargadas.map((item) => (
               <li key={item.codigo}>
-                {item.codigo} · {item.nombre}: nota {item.nota} ({item.estado})
+                {item.codigo} · {item.nombre}: {item.nota != null ? `nota ${item.nota} ` : ''}({item.estado})
               </li>
             ))}
           </ul>

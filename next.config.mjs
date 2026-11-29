@@ -1,7 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ['pdfjs-dist'],
+  // El runtime de Vercel usa Node + cliente HTTP de Turso: evitamos que
+  // Next empaquete las librerías server-side y solo trace lo necesario.
+  serverExternalPackages: ['pdfjs-dist', 'cheerio'],
   outputFileTracingExcludes: {
     '*': [
       'node_modules/@libsql/linux-x64-musl/**',
@@ -9,7 +11,10 @@ const nextConfig = {
       'node_modules/@libsql/linux-arm64-musl/**',
       'node_modules/@libsql/linux-arm64-gnu/**',
       'node_modules/@libsql/darwin-*/**',
-      'node_modules/@libsql/win32-*/**'
+      'node_modules/@libsql/win32-*/**',
+      // El parser de PDF solo se usa en scripts locales de sincronización
+      // (`ugr-sync`), no en las Server Actions que ejecuta Vercel.
+      'node_modules/pdfjs-dist/**'
     ]
   },
   // Sin Cache-Control global: el HTML no tiene datos de sesión y los chunks
