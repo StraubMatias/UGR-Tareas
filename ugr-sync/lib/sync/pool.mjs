@@ -7,13 +7,13 @@ export async function conPool(items, concurrency = 8, fn) {
   const resultados = new Array(items.length);
   let indice = 0;
   async function trabajador() {
-    for (;;) {
-      const actual = indice;
-      indice += 1;
-      if (actual >= items.length) return;
+    while (indice < items.length) {
+      const actual = indice++;
+      if (actual >= items.length) break;
       try {
         resultados[actual] = await fn(items[actual], actual);
       } catch (e) {
+        console.error(`Error en worker procesando item ${actual}:`, e);
         resultados[actual] = null;
       }
     }
