@@ -240,23 +240,29 @@ export async function sincronizarAvisosCampusDelAlumno({
   }
 
   // Prefetch groups for each materia for this alumno to filter avisos by group
+  const materiaIds = [...new Set(mapeosLote.map(m => String(m.coincidencia?.materia?.id || '')).filter(Boolean))];
   const gruposPorMateria = new Map();
-  for (const { coincidencia } of mapeosLote) {
-    const materiaId = String(coincidencia?.materia?.id || '');
-    if (!materiaId) continue;
+  if (materiaIds.length > 0) {
+    const placeholders = materiaIds.map(() => '?').join(',');
     const filas = await db.execute({
       sql: `
-        SELECT DISTINCT g.nombre
+        SELECT DISTINCT t.materia_id, g.nombre
         FROM grupos_tareas g
         JOIN integrantes_tareas i ON i.grupo_id = g.id
         JOIN tareas t ON t.id = g.tarea_id
-        WHERE t.materia_id = ?
+        WHERE t.materia_id IN (${placeholders})
           AND i.alumno_id = ?
       `,
-      args: [materiaId, alumnoId]
+      args: [...materiaIds, alumnoId]
     });
-    const grupos = filas.rows.map(r => String(r.nombre || '').trim()).filter(Boolean);
-    if (grupos.length) gruposPorMateria.set(materiaId, grupos);
+    for (const fila of filas.rows) {
+      const materiaId = String(fila.materia_id);
+      const nombre = String(fila.nombre || '').trim();
+      if (!nombre) continue;
+      const arr = gruposPorMateria.get(materiaId) || [];
+      arr.push(nombre);
+      gruposPorMateria.set(materiaId, arr);
+    }
   }
 
   const avisos = await (detectarAvisosMoodle as any)({ db, cliente, mapeos: mapeosLote, alumnoId, gruposPorMateria });
@@ -347,19 +353,19 @@ export async function sincronizarLoteMateriasDelAlumno({
   const tareas = await detectarTareasNuevas({ db, cliente, cursos, periodoId, alumnoId, mapeos: mapeosLote });
   const detectadas = (tareas.detectadas || []) as ItemTareaCampus[];
   const propias = detectadas.filter((item) => item.materiaId && materiaIds.includes(item.materiaId));
+  // Batch fetch existing tasks
+  const placeholdersT = materiaIds.map(() => '?').join(',');
+  const resTareas = await db.execute({
+    sql: `SELECT materia_id, nombre, url FROM tareas WHERE materia_id IN (${placeholdersT})`,
+    args: materiaIds
+  });
   const existentesDb: Array<{ materiaId: string; nombre: string; url?: string }> = [];
-  for (const materiaId of materiaIds) {
-    const res = await db.execute({
-      sql: 'SELECT materia_id, nombre, url FROM tareas WHERE materia_id = ?',
-      args: [materiaId]
+  for (const fila of resTareas.rows) {
+    existentesDb.push({
+      materiaId: texto(fila.materia_id),
+      nombre: texto(fila.nombre),
+      url: textoONull(fila.url) || undefined
     });
-    for (const fila of res.rows) {
-      existentesDb.push({
-        materiaId: texto(fila.materia_id),
-        nombre: texto(fila.nombre),
-        url: textoONull(fila.url) || undefined
-      });
-    }
   }
   const { nuevas: faltantes } = filtrarTareasDuplicadas(propias, existentesDb);
   await insertarTareasDetectadas({ db, detectadas: faltantes });
@@ -403,14 +409,14 @@ export async function sincronizarLoteMateriasDelAlumno({
     materiaNombre: nombresPorId.get(item.materiaId || '') || item.materiaNombre
   });
   const claveEvento = (item: ItemEventoCampus) => `${item.materiaId}|${item.fecha}|${String(item.titulo || '').slice(0, 200)}`;
+  // Batch fetch existing cron events
+  const placeholdersC = materiaIds.map(() => '?').join(',');
+  const yaCron = await db.execute({
+    sql: `SELECT materia_id, fecha, titulo FROM cronograma_eventos WHERE materia_id IN (${placeholdersC})`,
+    args: materiaIds
+  });
   const existentesCron = new Set<string>();
-  for (const materiaId of materiaIds) {
-    const yaCron = await db.execute({
-      sql: 'SELECT fecha, titulo FROM cronograma_eventos WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    for (const fila of yaCron.rows) existentesCron.add(`${materiaId}|${fila.fecha}|${fila.titulo}`);
-  }
+  for (const fila of yaCron.rows) existentesCron.add(`${fila.materia_id}|${fila.fecha}|${fila.titulo}`);
 
   const fechasDetalle = await describirActualizacionFechas({
     db,

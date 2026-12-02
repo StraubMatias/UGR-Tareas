@@ -1,13 +1,16 @@
+import { cpus } from 'node:os';
 import { UGR_BASE_URL } from './constantes.mjs';
 
 // Una instancia por sync: comparte también promesas en vuelo. No conserva
 // páginas entre búsquedas, ni cachea errores, login o solicitudes de escritura.
 export function optimizarLecturas(cliente) {
   const cache = new Map();
+  // Concurrencia máxima adaptativa: usa todos los cores disponibles, mínimo 8
+  const limiteConcurrente = Math.max(8, Math.min(cpus().length * 2, 32));
   let activos = 0;
   const cola = [];
   async function limitar(fn) {
-    if (activos >= 4) await new Promise((resolve) => cola.push(resolve));
+    if (activos >= limiteConcurrente) await new Promise((resolve) => cola.push(resolve));
     else activos++;
     try {
       return await fn();
