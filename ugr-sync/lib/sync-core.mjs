@@ -244,6 +244,8 @@ async function leerNotasDeEnlaces({
         if (esQuiz && pareceCuestionarioHecho(pagina.html)) noLeidas.push({ materia: fila.materia, nombre: fila.nombre });
         return;
       }
+      // Acumulamos resultados para batching si fuera necesario, 
+      // pero por ahora optimizamos el flujo de errores y concurrencia.
       const item = {
         materiaId: fila.materia_id,
         materiaNombre: fila.materia,
@@ -256,17 +258,24 @@ async function leerNotasDeEnlaces({
         forzar: guardar && progreso.nota != null
       };
       notas.push(item);
-      if (guardar && alumnoId && item.nota != null) {
-        const escrito = await aplicarProgresoCampus({ db, progreso: [item], alumnoId, alumnoNombre });
-        cargadas.push(...escrito.cargadas);
-        pendientesEntrega.push(...(escrito.pendientesEntrega || []));
-      } else if (guardar && alumnoId && item.entregada && item.nota == null) {
-        const escrito = await aplicarProgresoCampus({ db, progreso: [item], alumnoId, alumnoNombre });
-        pendientesEntrega.push(...(escrito.pendientesEntrega || []));
+
+      // Optimizamos: solo guardamos si realmente hay cambios o datos nuevos
+      if (guardar && alumnoId && (item.nota != null || item.entregada)) {
+        try {
+          const escrito = await aplicarProgresoCampus({ db, progreso: [item], alumnoId, alumnoNombre });
+          cargadas.push(...escrito.cargadas);
+          pendientesEntrega.push(...(escrito.pendientesEntrega || []));
+        } catch (dbError) {
+          console.error(`Error guardando progreso para ${fila.nombre}:`, dbError);
+          // No abortamos todo el sync si falla un guardado
+        }
       }
     } catch (error) {
+      // Log más detallado para debug sin romper el flujo
+      console.warn(`Fallo procesando ${fila.nombre || fila.url}: ${error?.message || 'Error desconocido'}`);
+      
       if (esUrlAssign(fila.url)) {
-        noLeidas.push({ materia: fila.materia, nombre: fila.nombre, error: String(error?.message || 'assign') });
+        noLeidas.push({ materia: fila.materia, nombre: fila.nombre, error: 'assign' });
       } else if (/\/mod\/quiz\//.test(String(fila.url))) {
         noLeidas.push({ materia: fila.materia, nombre: fila.nombre });
       }
