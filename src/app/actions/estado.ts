@@ -19,6 +19,7 @@ import {
   CODIGOS_PLAN
 } from '../../server/action-internals';
 import { armarMaterias, consultaPeriodo } from '../../server/estado-helpers';
+import { PLAN_DE_ESTUDIO } from '../plan-utils';
 import { asegurarEsquemaGruposEnServidor } from '../../server/asegurar-esquema-grupos';
 import { asegurarEsquemaEntregasEnServidor } from '../../server/asegurar-esquema-entregas';
 import { validarNota } from '../validators';
@@ -330,6 +331,33 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
     const parcialPorId = new Map(
       resParciales.rows.map((fila) => [texto(fila.id), texto(fila.materia_id)])
     );
+    // Construir mapeo de nombres UGR -> códigos del plan para filtrar promocionadas
+    const normalizarNombreMateria = (nombre: string): string =>
+      nombre.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[\s]+/g, ' ').trim();
+    const nombreMateriaPorId = new Map(materiasArmadas.map((m) => [m.id, normalizarNombreMateria(m.nombre)]));
+    const materiaCodigoPorId = new Map<string, string | null>(
+      materiasArmadas.map((m) => {
+        const planMateria = PLAN_DE_ESTUDIO.find((p) => normalizarNombreMateria(p.nombre) === normalizarNombreMateria(m.nombre));
+        return [m.id, planMateria?.codigo ?? null] as const;
+      })
+    );
+    // Construir Set de códigos de plan promocionados para el usuario actual
+    const codigosPromocionadosUsuario = new Set<string>();
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (alumnoFila?.toLowerCase() !== usuarioSesion.toLowerCase()) continue;
+      const estadoFila = texto(fila.estado);
+      if (!['aprobada', 'promocionada'].includes(estadoFila)) continue;
+      const codigo = texto(fila.materia_codigo);
+      if (CODIGOS_PLAN.has(codigo)) codigosPromocionadosUsuario.add(codigo);
+    }
+    // Identificar IDs de materias UGR que corresponden a promocionadas
+    const materiaIdsNoMostrar = new Set<string>();
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (codigoPlan && codigosPromocionadosUsuario.has(codigoPlan)) {
+        materiaIdsNoMostrar.add(materiaId);
+      }
+    }
     const puedeVerNotaParcial = (alumno: string, parcialId: string) => {
       if (verTodaLaCursada) return true;
       const materiaId = parcialPorId.get(parcialId);
@@ -356,16 +384,28 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
       materias: materiasVisibles,
       alumnos: alumnosVisibles,
       registrados: registradosVisibles,
-      parciales: resParciales.rows.filter((fila) => materiaVisible(texto(fila.materia_id))).map((fila) => ({
-        id: texto(fila.id),
-        materia_id: texto(fila.materia_id),
-        nombre: texto(fila.nombre),
-        fecha: texto(fila.fecha),
-        detalles: texto(fila.detalles),
-        url: texto(fila.url)
-      })),
+      parciales: resParciales.rows
+        .filter((fila) => {
+          const materiaId = texto(fila.materia_id);
+          if (!materiaVisible(materiaId)) return false;
+          if (!verTodaLaCursada && materiaIdsNoMostrar.has(materiaId)) return false;
+          return true;
+        })
+        .map((fila) => ({
+          id: texto(fila.id),
+          materia_id: texto(fila.materia_id),
+          nombre: texto(fila.nombre),
+          fecha: texto(fila.fecha),
+          detalles: texto(fila.detalles),
+          url: texto(fila.url)
+        })),
       notas: resNotasParciales.rows
-        .filter((fila) => puedeVerNotaParcial(texto(fila.alumno), texto(fila.parcial_id)))
+        .filter((fila) => {
+          if (!puedeVerNotaParcial(texto(fila.alumno), texto(fila.parcial_id))) return false;
+          const parcialMateriaId = parcialPorId.get(texto(fila.parcial_id));
+          if (!verTodaLaCursada && parcialMateriaId && materiaIdsNoMostrar.has(parcialMateriaId)) return false;
+          return true;
+        })
         .map((fila) => ({
           id: texto(fila.id),
           parcial_id: texto(fila.parcial_id),
@@ -384,17 +424,24 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
         hora_fin: texto(fila.hora_fin),
         aula: texto(fila.aula)
       })),
-      cronograma: resCronograma.rows.filter((fila) => materiaDeLaCursada(texto(fila.materia_id))).map((fila) => ({
-        id: texto(fila.id),
-        materia_id: texto(fila.materia_id),
-        fecha: texto(fila.fecha),
-        modalidad: texto(fila.modalidad),
-        tipo: texto(fila.tipo),
-        titulo: texto(fila.titulo),
-        detalles: texto(fila.detalles),
-        url: texto(fila.url),
-        origen: texto(fila.origen)
-      })),
+      cronograma: resCronograma.rows
+        .filter((fila) => {
+          const materiaId = texto(fila.materia_id);
+          if (!materiaDeLaCursada(materiaId)) return false;
+          if (!verTodaLaCursada && materiaIdsNoMostrar.has(materiaId)) return false;
+          return true;
+        })
+        .map((fila) => ({
+          id: texto(fila.id),
+          materia_id: texto(fila.materia_id),
+          fecha: texto(fila.fecha),
+          modalidad: texto(fila.modalidad),
+          tipo: texto(fila.tipo),
+          titulo: texto(fila.titulo),
+          detalles: texto(fila.detalles),
+          url: texto(fila.url),
+          origen: texto(fila.origen)
+        })),
       eventosAcademicos: resEventosAcademicos.rows.map((fila) => ({
         id: texto(fila.id),
         anio: Number(fila.anio),

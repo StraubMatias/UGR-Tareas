@@ -455,7 +455,35 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
     materiaIds: [...new Set(mapeos.map((item) => item.coincidencia.materia.id).filter(Boolean))]
   });
 
-  // 3) Tareas de cada curso mapeado y detección de faltantes.
+  // 3) OPTIMIZACIÓN: Cargar TODOS los datos DB de una vez antes del procesamiento
+  // Esto reduce O(N) consultas a 3 consultas batch, mejorando drásticamente el rendimiento.
+  const materiaIdsAMapear = mapeos.map((m) => m.coincidencia.materia.id).filter(Boolean);
+  
+  const [resTodasTareas, resTodosParciales, resTodosHorarios] = await Promise.all([
+    db.execute({ sql: 'SELECT id, nombre, url, inicio, fin, materia_id FROM tareas WHERE materia_id IN (?)', args: [materiaIdsAMapear] }),
+    db.execute({ sql: 'SELECT id, nombre, fecha, url, materia_id FROM parciales WHERE materia_id IN (?)', args: [materiaIdsAMapear] }),
+    db.execute({ sql: 'SELECT dia, materia_id FROM horarios WHERE materia_id IN (?) AND alumno_id IS NULL', args: [materiaIdsAMapear] }).catch(() => ({ rows: [] }))
+  ]);
+
+  // Crear maps de lookup por materia_id para acceso instantáneo sin queries adicionales
+  const tareasPorMateria = new Map();
+  for (const tarea of resTodasTareas.rows) {
+    if (!tareasPorMateria.has(tarea.materia_id)) tareasPorMateria.set(tarea.materia_id, []);
+    tareasPorMateria.get(tarea.materia_id).push(tarea);
+  }
+  
+  const parcialesPorMateria = new Map();
+  for (const parcial of resTodosParciales.rows) {
+    if (!parcialesPorMateria.has(parcial.materia_id)) parcialesPorMateria.set(parcial.materia_id, []);
+    parcialesPorMateria.get(parcial.materia_id).push(parcial);
+  }
+  
+  const horariosPorMateria = new Map();
+  for (const horario of resTodosHorarios.rows) {
+    if (!horariosPorMateria.has(horario.materia_id)) horariosPorMateria.set(horario.materia_id, []);
+    horariosPorMateria.get(horario.materia_id).push(horario.dia);
+  }
+
   const detectadas = [];
   const yaCargadas = [];
   // Tareas locales que ya existen pero quedaron sin enlace: las cargamos en
@@ -470,7 +498,7 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
   const fechasTareasRevisar = [];
   const notasIntento = [];
 
-  // Los overviews de todos los cursos se piden en paralelo (concurrencia 4) y el
+  // Los overviews de todos los cursos se piden en paralelo (concurrencia 8) y el
   // detalle de fechas se lee SOLO para las actividades que todavía no existen en
   // la base: un sync sin novedades no encadena un pedido HTTP por tarea (ese era
   // el motivo principal de la lentitud cuando no había nada nuevo que importar).
@@ -487,6 +515,12 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
     if (!resultado) return;
     const { curso, coincidencia, actividades } = resultado;
     const tareasUnicas = (actividades || []).filter((t) => t?.id);
+    const materiaId = coincidencia.materia.id;
+
+    // OPTIMIZACIÓN: Datos cargados en memoria, sin queries adicionales
+    const resExistentes = { rows: tareasPorMateria.get(materiaId) || [] };
+    const resParciales = { rows: parcialesPorMateria.get(materiaId) || [] };
+    const resHorarios = { rows: (horariosPorMateria.get(materiaId) || []).map((dia) => ({ dia })) };
 
     // Las tareas ya importadas no se vuelven a insertar; pero las de antes de
     // que existiera la columna `url` quedaron sin enlace, así que los
@@ -494,10 +528,6 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
     // ignora el sufijo «(FORO)» que el usuario agrega a mano a los foros, y el
     // match por nombre tolera sufijos explicativos («(Video 5m)»), para que el
     // backfill también alcance a las actividades cargadas a mano.
-    const resExistentes = await db.execute({
-      sql: 'SELECT id, nombre, url, inicio, fin FROM tareas WHERE materia_id = ?',
-      args: [coincidencia.materia.id]
-    });
     const existentesPorClave = new Map(
       resExistentes.rows.map((t) => [claveTareaParaEmparejar(t.nombre), t])
     );
@@ -505,9 +535,9 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
       const clave = claveTareaParaEmparejar(nombreFinal);
       const porClave = existentesPorClave.get(clave);
       if (porClave) return porClave;
-      const campus = { materiaId: coincidencia.materia.id, nombre: nombreFinal, url: tareaCampus?.url || '', id: tareaCampus?.id };
+      const campus = { materiaId, nombre: nombreFinal, url: tareaCampus?.url || '', id: tareaCampus?.id };
       return resExistentes.rows.find((t) => coincidirActividadMoodle(
-        { materiaId: coincidencia.materia.id, nombre: t.nombre, url: t.url, id: t.id },
+        { materiaId, nombre: t.nombre, url: t.url, id: t.id },
         campus
       )) || null;
     };
@@ -518,19 +548,7 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
     // (martes 10 de Noviembre); y los parciales cargados por cronograma suelen
     // tener otro nombre que la actividad de Moodle. coincidirParcial() cubre
     // ambos casos (núcleo del nombre y misma fecha de fin en la misma materia).
-    const resParciales = await db.execute({
-      sql: 'SELECT id, nombre, fecha, url FROM parciales WHERE materia_id = ?',
-      args: [coincidencia.materia.id]
-    });
-    let resHorarios = { rows: [] };
-    try {
-      resHorarios = await db.execute({
-        sql: 'SELECT dia FROM horarios WHERE materia_id = ? AND alumno_id IS NULL',
-        args: [coincidencia.materia.id]
-      });
-    } catch {
-      resHorarios = { rows: [] };
-    }
+    let horariosFlat = resHorarios.rows.map((h) => h.dia);
 
     // Lo ya cargado se vuelve a mirar: el profesor puede correr un vencimiento
     // o corregir una fecha. La actividad dice la fecha posta; los foros, que
