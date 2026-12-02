@@ -228,7 +228,6 @@ export async function sincronizarAvisosCampusDelAlumno({
     ? new Set(materiaIdsFiltro)
     : new Set(materiaIdsInscriptas);
   const mapeosLote = mapeos.filter((m) => objetivo.has(String(m.coincidencia?.materia?.id || '')));
-  const materiaIds = [...objetivo];
   if (!mapeosLote.length) {
     return {
       mensaje: 'No había materias inscriptas para revisar avisos del campus.',

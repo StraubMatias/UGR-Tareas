@@ -56,7 +56,7 @@ Flags: `--yes`, `--dry`, `--cronogramas`.
 |---------|-----------------|
 | `sync/env.mjs` | Carga `.env.local` / Vercel; `UGRVIRTUAL_*` |
 | `sync/conexion.mjs` | `conectarUGR()`, `conectarUGRCon()` (cuenta propia) |
-| `sync/pool.mjs` | `conPool` — paralelismo 4 para HTTP |
+| `sync/pool.mjs` | `conPool` — paralelismo adaptativo (mínimo 8, escala con los cores del equipo) |
 
 ### Parsers HTML (sin DB)
 
