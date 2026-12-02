@@ -27,7 +27,7 @@ La presentación para la comisión está en [`UGRTareas.md`](UGRTareas.md). Este
 | Lenguaje de la app | TypeScript. El compilador de chequeo es TypeScript 7 (`@typescript/native` → `npm:typescript@^7.0.2`). El paquete `typescript` es el API 6 (`npm:@typescript/typescript6@^6.0.2`) porque ESLint / typescript-eslint no hablan la API de TS 7 |
 | Estilos | Tailwind CSS 4 (`@tailwindcss/postcss`) |
 | Datos | Turso (libSQL) vía `@libsql/client/http`. No se usa el cliente nativo: los binarios glibc/musl se excluyen del trace de Vercel en `next.config.mjs` |
-| Campus | `ugr-sync/` en ESM puro (`.mjs`) + Cheerio 1.2 y PDF.js para cronogramas PDF. No se migra a TypeScript |
+| Campus | `ugr-sync/` en ESM puro (`.mjs`) + Cheerio 1.2 y PDF.js para cronogramas PDF. No se migra a TypeScript. Concurrencia adaptativa (`conPool`, mínimo **8** hilos, escala con los cores del equipo). Queries DB en batch para reducir roundtrips. |
 | Tests | `node:test` (`node --test`). No hay Jest ni runner de componentes |
 | Lint | ESLint 9 + `eslint-config-next` 16.3.8 |
 
@@ -183,7 +183,7 @@ Un botón **Sincronizar** (UGR o SIU). Ninguna ruta persiste DNI ni contraseña 
 
 **Admin** — mismo flujo en la UI; si no ingresa credenciales, el servidor usa `UGRVIRTUAL_*` (UGR, `conectarUGR()`) o `SIU_USER` / `SIU_PASSWORD` (SIU). La cookie de Moodle de la comisión se guarda en `data/ugr-sesion.json` (local, gitignored) o en `/tmp/ugr-sesion.json` si `VERCEL=1`.
 
-Qué se lee, con concurrencia máxima **4** (`conPool`, default 4; no subirla):
+Qué se lee, con concurrencia adaptativa (`conPool`, mínimo **8** hilos, escala con los cores disponibles):
 
 1. Cursos del alumno (`/my/courses.php` y, si hace falta, el AJAX de Moodle con `sesskey`).
 2. Altas de materias del plan que falten en el período, una sola vez.
