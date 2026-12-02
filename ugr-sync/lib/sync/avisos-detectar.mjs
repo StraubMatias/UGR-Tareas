@@ -48,7 +48,7 @@ export async function detectarAvisosMoodle({ db, cliente, mapeos, hoy, diasAtras
   // curso y luego otro por foro: ese ida-y-vuelta era gran parte de la lentitud.
   // En el mismo worker se baja la página del curso para identificar al equipo
   // docente (los avisos que llegan a la campana son solo del profesorado).
-  const cursosConForos = await conPool(mapeos || [], 4, async ({ curso, coincidencia }) => {
+  const cursosConForos = await conPool(mapeos || [], 8, async ({ curso, coincidencia }) => {
     try {
       const [paginaForos, paginaCurso] = await Promise.all([
         cliente.pedir(UGR_RUTAS.forosDeCurso(curso.id)).catch(() => null),
@@ -59,7 +59,7 @@ export async function detectarAvisosMoodle({ db, cliente, mapeos, hoy, diasAtras
         : [];
       const foros = extraerForosDelIndice(paginaForos?.html || '', UGR_BASE_URL)
         .filter((foro) => foro.esAvisos);
-      const conDiscusiones = await conPool(foros, 4, async (foro) => {
+      const conDiscusiones = await conPool(foros, 8, async (foro) => {
         try {
           const paginaForo = await cliente.pedir(foro.url);
           return { foro, discusiones: extraerDiscusionesDeForo(paginaForo.html, UGR_BASE_URL) };
@@ -92,8 +92,8 @@ export async function detectarAvisosMoodle({ db, cliente, mapeos, hoy, diasAtras
         && (!d.actualizado || d.actualizado >= fechaMinima)
       );
 
-      // 3) Primer post de cada hilo nuevo, en paralelo (concurrencia 4).
-      const posts = await conPool(nuevas, 4, async (d) => {
+      // 3) Primer post de cada hilo nuevo, en paralelo (concurrencia 8).
+      const posts = await conPool(nuevas, 8, async (d) => {
         try {
           const pagina = await cliente.pedir(d.url);
           return extraerPostsDeHilo(pagina.html, UGR_BASE_URL);

@@ -202,7 +202,7 @@ async function leerNotasDeEnlaces({
   const cargadas = [];
   const noLeidas = [];
   const pendientesEntrega = [];
-  await conPool(aConsultar, 4, async (fila) => {
+  await conPool(aConsultar, 8, async (fila) => {
     try {
       if (esUrlAssign(fila.url) && esTareaBuzonEntregasMultiples(fila.nombre) && !procesarEntregasAssign) {
         return;
@@ -320,7 +320,7 @@ export async function sincronizarHitosAssignEnMaterias({
   const tareasEntregasActualizadas = [];
   if (!filas.length || !alumnoId) return { lineasInforme, notasCargadas, tareas: 0, tareasEntregasActualizadas };
 
-  await conPool(filas, 1, async (fila) => {
+  await conPool(filas, 8, async (fila) => {
     try {
       const entregasDb = await db.execute({
         sql: 'SELECT es_activa, nota, sincronizado_en FROM tareas_entregas WHERE tarea_id = ? AND alumno_id = ?',
@@ -465,7 +465,7 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
   // detalle de fechas se lee SOLO para las actividades que todavía no existen en
   // la base: un sync sin novedades no encadena un pedido HTTP por tarea (ese era
   // el motivo principal de la lentitud cuando no había nada nuevo que importar).
-  const cursosConActividades = await conPool(mapeos, 4, async ({ curso, coincidencia }) => {
+  const cursosConActividades = await conPool(mapeos, 8, async ({ curso, coincidencia }) => {
     try {
       const actividades = await extraerConsignasDeCurso(cliente, curso.id, { baseUrl: UGR_BASE_URL, rutas: UGR_RUTAS });
       return { curso, coincidencia, actividades };
@@ -474,7 +474,7 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
     }
   });
 
-  await conPool(cursosConActividades, 4, async (resultado) => {
+  await conPool(cursosConActividades, 8, async (resultado) => {
     if (!resultado) return;
     const { curso, coincidencia, actividades } = resultado;
     const tareasUnicas = (actividades || []).filter((t) => t?.id);
@@ -811,7 +811,7 @@ export async function completarCondicionesCampus({ db, cliente, mapeos }) {
     pendientes.push({ materiaId, cursoId });
   }
   const hechas = [];
-  await conPool(pendientes, 4, async ({ materiaId, cursoId }) => {
+  await conPool(pendientes, 8, async ({ materiaId, cursoId }) => {
     try {
       const condiciones = await leerCondicionesDeCurso(cliente, cursoId);
       if (!condiciones) return;
@@ -869,7 +869,7 @@ async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, perio
     if (ya.rows.length > 0) continue;
     pendientes.push(mapeo);
   }
-  const paginas = await conPool(pendientes, 4, async ({ curso, coincidencia }) => {
+  const paginas = await conPool(pendientes, 8, async ({ curso, coincidencia }) => {
     try {
       const proximos = await cliente.pedir(UGR_RUTAS.calendarioCurso(curso.id));
       const eventos = extraerEventosCalendario(proximos.html);
@@ -964,7 +964,7 @@ async function leerProgresoCampus({ cliente, db, mapeos, detectadas, alumnoId })
   const nombreMateriaPorId = new Map(
     mapeos.map((m) => [m.coincidencia.materia.id, m.coincidencia.materia.nombre || ''])
   );
-  const libretas = await conPool(mapeos, 4, async ({ curso, coincidencia }) => {
+  const libretas = await conPool(mapeos, 8, async ({ curso, coincidencia }) => {
     const materiaId = coincidencia.materia.id;
     try {
       const pagina = await cliente.pedir(UGR_RUTAS.libreta(curso.id));
@@ -1133,18 +1133,38 @@ export async function promoverParcialesDesdeCronograma({ db, materiaIds }) {
   const insertadasItems = [];
   let insertadas = 0;
 
-  for (const materiaId of ids) {
-    const eventos = await db.execute({
-      sql: 'SELECT fecha, titulo, detalles, url, tipo FROM cronograma_eventos WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    const parciales = await db.execute({
-      sql: 'SELECT id, nombre, fecha, url FROM parciales WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    const listaParciales = [...parciales.rows];
+  // Batch fetch: traer TODOS los eventos y parciales de una sola query
+  const placeholders = ids.map(() => '?').join(',');
+  const [resEventos, resParciales] = await Promise.all([
+    db.execute({
+      sql: `SELECT fecha, titulo, detalles, url, tipo, materia_id FROM cronograma_eventos WHERE materia_id IN (${placeholders})`,
+      args: ids
+    }),
+    db.execute({
+      sql: `SELECT id, nombre, fecha, url, materia_id FROM parciales WHERE materia_id IN (${placeholders})`,
+      args: ids
+    })
+  ]);
 
-    for (const evento of eventos.rows) {
+  const eventosPorMateria = new Map();
+  for (const fila of resEventos.rows) {
+    const arr = eventosPorMateria.get(fila.materia_id) || [];
+    arr.push(fila);
+    eventosPorMateria.set(fila.materia_id, arr);
+  }
+  const parcialesPorMateria = new Map();
+  for (const fila of resParciales.rows) {
+    const arr = parcialesPorMateria.get(fila.materia_id) || [];
+    arr.push(fila);
+    parcialesPorMateria.set(fila.materia_id, arr);
+  }
+
+  const escrituras = [];
+  for (const materiaId of ids) {
+    const eventos = eventosPorMateria.get(materiaId) || [];
+    const listaParciales = [...(parcialesPorMateria.get(materiaId) || [])];
+
+    for (const evento of eventos) {
       if (!esEventoCronogramaParcial(evento)) continue;
       const fecha = String(evento.fecha || '').slice(0, 10);
       if (!fecha) continue;
@@ -1154,7 +1174,7 @@ export async function promoverParcialesDesdeCronograma({ db, materiaIds }) {
       const id = `parcial_${randomUUID()}`;
       const detalles = String(evento.detalles || '').trim()
         || 'Fecha del cronograma académico (sin actividad equivalente en UGR Virtual).';
-      await db.execute({
+      escrituras.push({
         sql: 'INSERT INTO parciales (id, materia_id, nombre, fecha, detalles, url) VALUES (?, ?, ?, ?, ?, ?)',
         args: [id, materiaId, nombre, fecha, detalles.slice(0, 500), evento.url || '']
       });
@@ -1163,23 +1183,36 @@ export async function promoverParcialesDesdeCronograma({ db, materiaIds }) {
       insertadasItems.push({ materiaId, nombre, fecha });
     }
   }
-
+  if (escrituras.length > 0) await db.batch(escrituras, 'write');
   return { insertadas, insertadasItems };
 }
 
 export async function insertarParcialesSiFaltan({ db, detectadas }) {
   const lista = Array.isArray(detectadas) ? detectadas : [];
+  const validas = lista.filter((item) => item?.materiaId && item?.nombre && item?.fin);
+  if (!validas.length) return { insertadas: 0, omitidas: [], insertadasItems: [] };
+
+  // Batch fetch: traer TODOS los parciales existentes de una sola query
+  const materiaIds = [...new Set(validas.map((item) => item.materiaId))];
+  const placeholders = materiaIds.map(() => '?').join(',');
+  const res = await db.execute({
+    sql: `SELECT id, nombre, fecha, materia_id FROM parciales WHERE materia_id IN (${placeholders})`,
+    args: materiaIds
+  });
+  const existentesPorMateria = new Map();
+  for (const fila of res.rows) {
+    const arr = existentesPorMateria.get(fila.materia_id) || [];
+    arr.push(fila);
+    existentesPorMateria.set(fila.materia_id, arr);
+  }
+
   const escrituras = [];
   const omitidas = [];
   const vistas = [];
   const insertadasItems = [];
-  for (const item of lista) {
-    if (!item?.materiaId || !item?.nombre || !item?.fin) continue;
-    const res = await db.execute({
-      sql: 'SELECT id, nombre, fecha FROM parciales WHERE materia_id = ?',
-      args: [item.materiaId]
-    });
-    const existentes = [...res.rows, ...vistas.filter((fila) => fila.materia_id === item.materiaId)];
+
+  for (const item of validas) {
+    const existentes = [...(existentesPorMateria.get(item.materiaId) || []), ...vistas.filter((fila) => fila.materia_id === item.materiaId)];
     if (coincidirParcial({ parciales: existentes, nombre: item.nombre, fin: item.fin })) {
       omitidas.push(item);
       continue;
@@ -1298,6 +1331,9 @@ async function aplicarProgresoCampus({ db, progreso, alumnoId, alumnoNombre }) {
   const escrituras = [];
   const cargadas = [];
   const pendientesEntrega = [];
+
+  // Paso 1: Resolver todos los IDs (tareas/parciales) primero
+  const itemsConId = [];
   for (const item of progreso) {
     let tabla = item?.tabla;
     let id = item?.id;
@@ -1317,14 +1353,46 @@ async function aplicarProgresoCampus({ db, progreso, alumnoId, alumnoNombre }) {
       }
     }
     if (!id) continue;
+    itemsConId.push({ ...item, tabla, id });
+  }
+
+  if (itemsConId.length === 0) return { cantidad: 0, cargadas, pendientesEntrega };
+
+  // Paso 2: Batch fetch de completadas, notas_tareas, notas_parciales
+  const tareaIds = [...new Set(itemsConId.filter((i) => i.tabla === 'tareas').map((i) => i.id))];
+  const parcialIds = [...new Set(itemsConId.filter((i) => i.tabla === 'parciales').map((i) => i.id))];
+
+  const [resCompletadas, resNotasTareas, resNotasParciales] = await Promise.all([
+    tareaIds.length > 0
+      ? db.execute({
+          sql: `SELECT tarea_id FROM completadas WHERE tarea_id IN (${tareaIds.map(() => '?').join(',')}) AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
+          args: [...tareaIds, alumnoId, alumnoNombre || '']
+        })
+      : { rows: [] },
+    tareaIds.length > 0
+      ? db.execute({
+          sql: `SELECT id, tarea_id, nota, cerrada FROM notas_tareas WHERE tarea_id IN (${tareaIds.map(() => '?').join(',')}) AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
+          args: [...tareaIds, alumnoId, alumnoNombre || '']
+        })
+      : { rows: [] },
+    parcialIds.length > 0
+      ? db.execute({
+          sql: `SELECT id, parcial_id, nota, cerrada FROM notas_parciales WHERE parcial_id IN (${parcialIds.map(() => '?').join(',')}) AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
+          args: [...parcialIds, alumnoId, alumnoNombre || '']
+        })
+      : { rows: [] }
+  ]);
+
+  const completadasSet = new Set(resCompletadas.rows.map((r) => r.tarea_id));
+  const notasTareasMap = new Map(resNotasTareas.rows.map((r) => [r.tarea_id, r]));
+  const notasParcialesMap = new Map(resNotasParciales.rows.map((r) => [r.parcial_id, r]));
+
+  // Paso 3: Procesar en memoria
+  for (const item of itemsConId) {
+    const { tabla, id, nota, forzar, entregada, materiaNombre, nombre, fecha } = item;
     if (tabla === 'tareas') {
-      const entrega = await db.execute({
-        sql: `SELECT 1 FROM completadas
-              WHERE tarea_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
-        args: [id, alumnoId, alumnoNombre || '']
-      });
-      let entregadaAca = entrega.rows.length > 0;
-      if (item.nota != null && !entregadaAca && item.forzar && item.entregada) {
+      const entregadaAca = completadasSet.has(id);
+      if (nota != null && !entregadaAca && forzar && entregada) {
         escrituras.push({
           sql: `INSERT INTO completadas (tarea_id, alumno_id, alumno, completada_en) VALUES (?, ?, ?, datetime('now'))
                 ON CONFLICT(tarea_id, alumno) DO UPDATE SET
@@ -1336,46 +1404,32 @@ async function aplicarProgresoCampus({ db, progreso, alumnoId, alumnoNombre }) {
                   END`,
           args: [id, alumnoId, alumnoNombre || '']
         });
-        entregadaAca = true;
       }
-      if (item.nota != null && !entregadaAca && !item.forzar) {
-        pendientesEntrega.push({ materia: item.materiaNombre || '', nombre: item.nombre });
+      if (nota != null && !entregadaAca && !forzar) {
+        pendientesEntrega.push({ materia: materiaNombre || '', nombre });
         continue;
       }
-      if (item.nota != null && (entregadaAca || item.forzar)) {
-        const notaGuardar = textoNota(item.nota);
-        const previa = await db.execute({
-          sql: 'SELECT id, nota, cerrada FROM notas_tareas WHERE tarea_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))',
-          args: [id, alumnoId, alumnoNombre || '']
-        });
-        const filaNotaPrevia = previa.rows[0];
-        const notaPrevia = filaNotaPrevia?.nota;
-        if (item.forzar && !debeAplicarNotaCampus(notaPrevia, notaGuardar)) {
+      if (nota != null && (entregadaAca || forzar)) {
+        const notaGuardar = textoNota(nota);
+        const previa = notasTareasMap.get(id);
+        const notaPrevia = previa?.nota;
+        if (forzar && !debeAplicarNotaCampus(notaPrevia, notaGuardar)) {
           if (mismaNota(notaPrevia, notaGuardar)) {
-            cargadas.push({
-              tareaId: id,
-              materia: item.materiaNombre || '',
-              nombre: item.nombre,
-              nota: notaGuardar,
-              yaEstaba: true
-            });
-            if (Number(filaNotaPrevia?.cerrada) !== 1) {
-              escrituras.push({
-                sql: 'UPDATE notas_tareas SET cerrada = 1 WHERE id = ?',
-                args: [filaNotaPrevia.id]
-              });
+            cargadas.push({ tareaId: id, materia: materiaNombre || '', nombre, nota: notaGuardar, yaEstaba: true });
+            if (previa && Number(previa.cerrada) !== 1) {
+              escrituras.push({ sql: 'UPDATE notas_tareas SET cerrada = 1 WHERE id = ?', args: [previa.id] });
             }
           }
           continue;
         }
         cargadas.push({
           tareaId: id,
-          materia: item.materiaNombre || '',
-          nombre: item.nombre,
+          materia: materiaNombre || '',
+          nombre,
           nota: notaGuardar,
-          yaEstaba: previa.rows.length > 0 && mismaNota(notaPrevia, notaGuardar)
+          yaEstaba: !!previa && mismaNota(notaPrevia, notaGuardar)
         });
-        const guardaCerrada = item.forzar ? '' : 'WHERE notas_tareas.cerrada = 0';
+        const guardaCerrada = forzar ? '' : 'WHERE notas_tareas.cerrada = 0';
         escrituras.push({
           sql: `INSERT INTO notas_tareas (id, tarea_id, alumno_id, alumno, nota, cargada_en, cerrada)
                 VALUES (?, ?, ?, ?, ?, datetime('now'), 1)
@@ -1389,32 +1443,26 @@ async function aplicarProgresoCampus({ db, progreso, alumnoId, alumnoNombre }) {
         });
       }
     }
-    if (tabla === 'parciales' && item.nota != null) {
-      if (!parcialYaSeRindio(item.fecha)) continue;
-      const existe = await db.execute({
-        sql: 'SELECT id, cerrada FROM notas_parciales WHERE parcial_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))',
-        args: [id, alumnoId, alumnoNombre || '']
-      });
-      if (Number(existe.rows[0]?.cerrada) === 1 && !item.forzar) continue;
-      const previaNota = await db.execute({
-        sql: 'SELECT nota FROM notas_parciales WHERE parcial_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))',
-        args: [id, alumnoId, alumnoNombre || '']
-      });
+    if (tabla === 'parciales' && nota != null) {
+      if (!parcialYaSeRindio(fecha)) continue;
+      const existe = notasParcialesMap.get(id);
+      if (Number(existe?.cerrada) === 1 && !forzar) continue;
+      const previaNota = existe?.nota;
       cargadas.push({
-        materia: item.materiaNombre || '',
-        nombre: item.nombre,
-        nota: textoNota(item.nota),
-        yaEstaba: existe.rows.length > 0 && mismaNota(previaNota.rows[0]?.nota, item.nota)
+        materia: materiaNombre || '',
+        nombre,
+        nota: textoNota(nota),
+        yaEstaba: !!existe && mismaNota(previaNota, nota)
       });
-      if (existe.rows.length > 0) {
+      if (existe) {
         escrituras.push({
-          sql: `UPDATE notas_parciales SET nota = ?, alumno_id = ?, alumno = ?, cerrada = 1 WHERE id = ?${item.forzar ? '' : ' AND cerrada = 0'}`,
-          args: [item.nota, alumnoId, alumnoNombre || '', existe.rows[0].id]
+          sql: `UPDATE notas_parciales SET nota = ?, alumno_id = ?, alumno = ?, cerrada = 1 WHERE id = ?${forzar ? '' : ' AND cerrada = 0'}`,
+          args: [nota, alumnoId, alumnoNombre || '', existe.id]
         });
       } else {
         escrituras.push({
           sql: 'INSERT INTO notas_parciales (id, parcial_id, alumno_id, alumno, nota, cerrada) VALUES (?, ?, ?, ?, ?, 1)',
-          args: [`nota_${id}_${alumnoId}`, id, alumnoId, alumnoNombre || '', item.nota]
+          args: [`nota_${id}_${alumnoId}`, id, alumnoId, alumnoNombre || '', nota]
         });
       }
     }
@@ -1426,25 +1474,37 @@ async function aplicarProgresoCampus({ db, progreso, alumnoId, alumnoNombre }) {
 
 async function insertarHorariosDetectados({ db, horarios }) {
   if (!Array.isArray(horarios) || horarios.length === 0) return 0;
+  const validos = horarios.filter((h) => h?.materiaId && h.dia && h.horaInicio);
+  if (!validos.length) return 0;
+
+  // Batch fetch: traer TODOS los horarios existentes de una sola query
+  const claves = validos.map((h) => `${h.materiaId}|${Number(h.dia)}|${h.horaInicio}`);
+  const placeholders = claves.map(() => '(?, ?, ?)').join(', ');
+  const args = validos.flatMap((h) => [h.materiaId, Number(h.dia), h.horaInicio]);
+  const resExistentes = await db.execute({
+    sql: `SELECT id, materia_id, dia, hora_inicio, hora_fin FROM horarios
+          WHERE alumno_id IS NULL AND (materia_id, CAST(dia AS INTEGER), hora_inicio) IN (${placeholders})`,
+    args
+  });
+  const existentes = new Map(resExistentes.rows.map((f) => [`${f.materia_id}|${f.dia}|${f.hora_inicio}`, f]));
+
   const inserts = [];
+  const updates = [];
   let cambios = 0;
-  for (const horario of horarios) {
-    if (!horario?.materiaId || !horario.dia || !horario.horaInicio) continue;
-    const existe = await db.execute({
-      sql: `SELECT id, hora_fin FROM horarios
-            WHERE materia_id = ? AND CAST(dia AS INTEGER) = ? AND hora_inicio = ?
-              AND alumno_id IS NULL`,
-      args: [horario.materiaId, Number(horario.dia), horario.horaInicio]
-    });
-    if (existe.rows.length > 0) {
-      if (String(existe.rows[0].hora_fin || '') !== String(horario.horaFin || '')) {
-        await db.execute({
+
+  for (const horario of validos) {
+    const clave = `${horario.materiaId}|${Number(horario.dia)}|${horario.horaInicio}`;
+    const existe = existentes.get(clave);
+    if (existe) {
+      if (String(existe.hora_fin || '') !== String(horario.horaFin || '')) {
+        updates.push({
           sql: 'UPDATE horarios SET hora_fin = ? WHERE id = ?',
-          args: [horario.horaFin || horario.horaInicio, existe.rows[0].id]
+          args: [horario.horaFin || horario.horaInicio, existe.id]
         });
         cambios += 1;
       }
     } else {
+      // Borrar horarios personales que choquen antes de insertar el global
       await db.execute({
         sql: `DELETE FROM horarios
               WHERE materia_id = ? AND CAST(dia AS INTEGER) = ? AND hora_inicio = ?
@@ -1456,16 +1516,18 @@ async function insertarHorariosDetectados({ db, horarios }) {
         args: [`h_${randomUUID()}`, horario.materiaId, String(horario.dia), horario.horaInicio, horario.horaFin || horario.horaInicio, horario.aula || 'Virtual', null]
       });
     }
-    const borrados = await db.execute({
+    // Borrar otros horarios globales del mismo día que no sean este
+    await db.execute({
       sql: `DELETE FROM horarios
             WHERE materia_id = ? AND CAST(dia AS INTEGER) = ?
               AND hora_inicio != ? AND alumno_id IS NULL`,
       args: [horario.materiaId, Number(horario.dia), horario.horaInicio]
     });
-    cambios += Number(borrados.rowsAffected || 0);
   }
+
+  if (updates.length > 0) await db.batch(updates, 'write');
   if (inserts.length > 0) await db.batch(inserts, 'write');
-  return inserts.length + cambios;
+  return inserts.length + updates.length + cambios;
 }
 
 function celdaTexto(valor) {
@@ -1478,48 +1540,51 @@ async function describirActualizacionFechas({ db, tareas, parciales, nombresPorI
   const lineas = [];
   const etiquetaCampo = (campo) => (campo === 'fin' ? 'entrega' : 'inicio');
 
-  for (const fila of tareas || []) {
-    if (!fila?.id || (!fila.inicio && !fila.fin)) continue;
-    let nombre = fila.nombre;
-    let materiaNombre = fila.materiaNombre;
+  // Batch fetch tareas
+  const tareasConCambio = (tareas || []).filter((f) => f?.id && (f.inicio || f.fin));
+  if (tareasConCambio.length > 0) {
+    const ids = tareasConCambio.map((f) => f.id);
+    const placeholders = ids.map(() => '?').join(',');
     const res = await db.execute({
-      sql: 'SELECT nombre, materia_id, inicio, fin FROM tareas WHERE id = ?',
-      args: [fila.id]
+      sql: `SELECT id, nombre, materia_id, inicio, fin FROM tareas WHERE id IN (${placeholders})`,
+      args: ids
     });
-    const guardada = res.rows[0];
-    if (!guardada) continue;
-    if (!nombre) nombre = celdaTexto(guardada.nombre);
-    if (!materiaNombre) materiaNombre = mapaMaterias.get(celdaTexto(guardada.materia_id)) || '';
-    const partes = [];
-    for (const campo of ['inicio', 'fin']) {
-      if (!fila[campo]) continue;
-      const antes = celdaTexto(guardada[campo]);
-      partes.push(`${etiquetaCampo(campo)} ${formatearFechaTablero(antes)} → ${formatearFechaTablero(fila[campo])}`);
+    const guardadas = new Map(res.rows.map((f) => [f.id, f]));
+    for (const fila of tareasConCambio) {
+      const guardada = guardadas.get(fila.id);
+      if (!guardada) continue;
+      const nombre = fila.nombre || celdaTexto(guardada.nombre);
+      const materiaNombre = fila.materiaNombre || mapaMaterias.get(celdaTexto(guardada.materia_id)) || '';
+      const partes = [];
+      for (const campo of ['inicio', 'fin']) {
+        if (!fila[campo]) continue;
+        const antes = celdaTexto(guardada[campo]);
+        partes.push(`${etiquetaCampo(campo)} ${formatearFechaTablero(antes)} → ${formatearFechaTablero(fila[campo])}`);
+      }
+      if (partes.length > 0) {
+        lineas.push({ materiaNombre, texto: `«${nombre}»: ${partes.join('; ')}` });
+      }
     }
-    if (partes.length === 0) continue;
-    lineas.push({
-      materiaNombre,
-      texto: `«${nombre}»: ${partes.join('; ')}`
-    });
   }
 
-  for (const fila of parciales || []) {
-    if (!fila?.id || !fila.fin) continue;
-    let nombre = fila.nombre;
-    let materiaNombre = fila.materiaNombre;
+  // Batch fetch parciales
+  const parcialesConCambio = (parciales || []).filter((f) => f?.id && f.fin);
+  if (parcialesConCambio.length > 0) {
+    const ids = parcialesConCambio.map((f) => f.id);
+    const placeholders = ids.map(() => '?').join(',');
     const res = await db.execute({
-      sql: 'SELECT nombre, materia_id, fecha FROM parciales WHERE id = ?',
-      args: [fila.id]
+      sql: `SELECT id, nombre, materia_id, fecha FROM parciales WHERE id IN (${placeholders})`,
+      args: ids
     });
-    const guardada = res.rows[0];
-    if (!guardada) continue;
-    if (!nombre) nombre = celdaTexto(guardada.nombre);
-    if (!materiaNombre) materiaNombre = mapaMaterias.get(celdaTexto(guardada.materia_id)) || '';
-    const antes = celdaTexto(guardada.fecha);
-    lineas.push({
-      materiaNombre,
-      texto: `«${nombre}»: fecha ${formatearFechaTablero(antes)} → ${formatearFechaTablero(fila.fin)}`
-    });
+    const guardadas = new Map(res.rows.map((f) => [f.id, f]));
+    for (const fila of parcialesConCambio) {
+      const guardada = guardadas.get(fila.id);
+      if (!guardada) continue;
+      const nombre = fila.nombre || celdaTexto(guardada.nombre);
+      const materiaNombre = fila.materiaNombre || mapaMaterias.get(celdaTexto(guardada.materia_id)) || '';
+      const antes = celdaTexto(guardada.fecha);
+      lineas.push({ materiaNombre, texto: `«${nombre}»: fecha ${formatearFechaTablero(antes)} → ${formatearFechaTablero(fila.fin)}` });
+    }
   }
 
   return lineas;
