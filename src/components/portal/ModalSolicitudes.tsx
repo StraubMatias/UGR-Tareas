@@ -17,11 +17,63 @@ import {
   filtrarConstanciasVigentes,
   type SolicitudConstancia
 } from '../../lib/constancias-vigentes';
+import { PLAN_DE_ESTUDIO } from '../../app/plan-utils';
+
+/**
+ * Normaliza un nombre de materia para comparaciones (quita acentos, mayúsculas, etc.)
+ */
+function normalizarNombreMateria(nombre: string): string {
+  return nombre
+    .toLowerCase()
+    .normalize('NFD').replace(/\p{Diacritic}/gu, '')
+    .replace(/[\s]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Mapea materias del plan (SIU) con materias UGR locales por similitud de nombre.
+ * Devuelve un Set de códigos de plan que están promocionados.
+ */
+function obtenerCodigosPlanPromocionados(
+  progresoPlan: Array<{ alumno: string | null; materia_codigo: string; estado: string; nota: number | null; actualizado_en: string }>,
+  usuarioActual: string | null
+): Set<string> {
+  const promocionados = new Set<string>();
+  
+  for (const registro of progresoPlan) {
+    if (registro.alumno !== usuarioActual) continue;
+    if (!['aprobada', 'promocionada'].includes(registro.estado)) continue;
+    
+    const materiaPlan = PLAN_DE_ESTUDIO.find(m => m.codigo === registro.materia_codigo);
+    if (materiaPlan) {
+      promocionados.add(normalizarNombreMateria(materiaPlan.nombre));
+    }
+  }
+  
+  return promocionados;
+}
+
+/**
+ * Verifica si una actividad del SIU corresponde a una materia promocionada.
+ */
+function esActividadPromocionada(
+  actividadValor: string,
+  promocionadosNombres: Set<string>
+): boolean {
+  // La actividad_valor suele ser el código de materia del SIU (ej: "1.1.1")
+  // Buscamos la materia correspondiente en el plan y verificamos si está promocionada
+  const materiaPlan = PLAN_DE_ESTUDIO.find(m => m.codigo === actividadValor);
+  if (!materiaPlan) return false;
+  
+  return promocionadosNombres.has(normalizarNombreMateria(materiaPlan.nombre));
+}
 
 interface ModalSolicitudesProps {
   onCerrar: () => void;
   /** El admin puede usar las credenciales de SIU del servidor, sin tipearlas. */
   esAdmin?: boolean;
+  /** Materias del plan que el alumno actual ya promocionó/aprobó. */
+  materiasPromocionadas?: string[];
 }
 
 /** Formulario externo para la constancia de examen parcial (se completa en Google). */
@@ -61,7 +113,7 @@ const OPCIONES_SIU: Array<{ clave: OpcionSolicitud; titulo: string; detalle: str
   }
 ];
 
-export default function ModalSolicitudes({ onCerrar, esAdmin = false }: ModalSolicitudesProps) {
+export default function ModalSolicitudes({ onCerrar, esAdmin = false, materiasPromocionadas = [] }: ModalSolicitudesProps) {
   const [opcion, setOpcion] = useState<OpcionSolicitud | null>(null);
   const [usuario, setUsuario] = useState('');
   const [clave, setClave] = useState('');
@@ -508,9 +560,16 @@ export default function ModalSolicitudes({ onCerrar, esAdmin = false }: ModalSol
                         }}
                       >
                         <option value="">-- Seleccione --</option>
-                        {actividades.map((a) => (
-                          <option key={a.valor} value={a.valor}>{a.etiqueta}</option>
-                        ))}
+                        {actividades.map((a) => {
+                          const estaPromocionada = materiasPromocionadas.some(
+                            cod => esActividadPromocionada(a.valor, new Set(materiasPromocionadas))
+                          );
+                          return (
+                            <option key={a.valor} value={a.valor} disabled={estaPromocionada}>
+                              {a.etiqueta}{estaPromocionada ? ' ✓ Promocionada' : ''}
+                            </option>
+                          );
+                        })}
                       </select>
                     </div>
                   </div>

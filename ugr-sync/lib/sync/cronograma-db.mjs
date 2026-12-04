@@ -12,22 +12,26 @@ export async function insertarEventosCronograma({ db, eventos }) {
   if (!Array.isArray(eventos) || eventos.length === 0) return 0;
   const validos = eventos.filter((e) => e && e.materiaId && e.fecha && e.titulo);
   const materiaIds = [...new Set(validos.map((e) => e.materiaId))];
+  if (!materiaIds.length) return 0;
+
+  // Batch fetch: traer TODOS los eventos existentes de una sola query
+  const placeholders = materiaIds.map(() => '?').join(',');
+  const res = await db.execute({
+    sql: `SELECT id, fecha, titulo, origen, tipo, materia_id FROM cronograma_eventos WHERE materia_id IN (${placeholders})`,
+    args: materiaIds
+  });
+
   const exactos = new Set();
   const porBase = new Map();
   const planEnFecha = new Set();
-  for (const materiaId of materiaIds) {
-    const res = await db.execute({
-      sql: 'SELECT id, fecha, titulo, origen, tipo FROM cronograma_eventos WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    for (const fila of res.rows) {
-      exactos.add(`${materiaId}|${fila.fecha}|${fila.titulo}`);
-      porBase.set(`${materiaId}|${fila.fecha}|${tituloSinRango(fila.titulo)}`, fila);
-      if ((fila.origen === 'manual' || fila.origen === 'oficial') && fila.tipo !== 'sin_clases') {
-        planEnFecha.add(`${materiaId}|${fila.fecha}`);
-      }
+  for (const fila of res.rows) {
+    exactos.add(`${fila.materia_id}|${fila.fecha}|${fila.titulo}`);
+    porBase.set(`${fila.materia_id}|${fila.fecha}|${tituloSinRango(fila.titulo)}`, fila);
+    if ((fila.origen === 'manual' || fila.origen === 'oficial') && fila.tipo !== 'sin_clases') {
+      planEnFecha.add(`${fila.materia_id}|${fila.fecha}`);
     }
   }
+
   const cambios = [];
   for (const e of validos) {
     const titulo = String(e.titulo).slice(0, 200);

@@ -19,6 +19,7 @@ import {
   CODIGOS_PLAN
 } from '../../server/action-internals';
 import { armarMaterias, consultaPeriodo } from '../../server/estado-helpers';
+import { PLAN_DE_ESTUDIO } from '../plan-utils';
 import { asegurarEsquemaGruposEnServidor } from '../../server/asegurar-esquema-grupos';
 import { asegurarEsquemaEntregasEnServidor } from '../../server/asegurar-esquema-entregas';
 import { validarNota } from '../validators';
@@ -64,6 +65,7 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
           detalles: texto(fila.detalles)
         })),
         progresoPlan: [],
+        finalesOcultosPorAlumno: {},
         avisos: [],
         inscripciones: []
       };
@@ -307,7 +309,90 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
     const verTodaLaCursada = rol === 'admin';
     const materiaVisible = (materiaId: string) => verTodaLaCursada || materiasPropias.has(materiaId);
     const materiaDeLaCursada = (materiaId: string) => materiasPropias.has(materiaId);
-    const materiasVisibles = materiasArmadas.filter((materia) => materiaVisible(materia.id));
+    // Mapeo de nombre UGR -> codigo del plan para filtrar materias promocionadas
+    const normalizarNombreMateria = (nombre: string): string =>
+      String(nombre)
+        .replace(/\([^)]*\)/g, ' ')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .replace(/[\s]+/g, ' ')
+        .trim();
+    const materiaCodigoPorId = new Map<string, string | null>(
+      materiasArmadas.map((m) => {
+        const planMateria = PLAN_DE_ESTUDIO.find((p) => normalizarNombreMateria(p.nombre) === normalizarNombreMateria(m.nombre));
+        return [m.id, planMateria?.codigo ?? null] as const;
+      })
+    );
+    // Codigos del plan que el usuario actual ya promocionó/aprobó
+    const codigosPromocionadosUsuario = new Set<string>();
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (alumnoFila?.toLowerCase() !== usuarioSesion.toLowerCase()) continue;
+      const estadoFila = texto(fila.estado);
+      if (!['aprobada', 'promocionada'].includes(estadoFila)) continue;
+      const codigo = texto(fila.materia_codigo);
+      if (CODIGOS_PLAN.has(codigo)) codigosPromocionadosUsuario.add(codigo);
+    }
+    // IDs de materias UGR que corresponden a materias promocionadas
+    const materiaIdsNoMostrar = new Set<string>();
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (codigoPlan && codigosPromocionadosUsuario.has(codigoPlan)) {
+        materiaIdsNoMostrar.add(materiaId);
+      }
+    }
+    // Nombre que parece un final (mesa de examen): misma regla de detección del sync UGR.
+    const pareceFinalExamen = (nombre: string): boolean => {
+      const n = normalizarNombreMateria(nombre);
+      if (!n) return false;
+      if (/\bparcial(ito|es)?\b/.test(n)) return false;
+      if (/\b(llamado|turno)\b/.test(n)) return true;
+      if (/\bmesas?\s+de\s+examen\b/.test(n)) return true;
+      return /\bexamen\s+(final|regular)\b/.test(n);
+    };
+    // El alumno que promocionó no rinde final: se ocultan esos finales de su listado.
+    const materiasVisibles = materiasArmadas
+      .filter((materia) => materiaVisible(materia.id))
+      .map((materia) => {
+        if (verTodaLaCursada || !materiaIdsNoMostrar.has(materia.id)) return materia;
+        return { ...materia, tareas: materia.tareas.filter((tarea) => !pareceFinalExamen(tarea.nombre)) };
+      });
+    // Finales a ocultar por alumno: cada estudiante que aprobó/promocionó una materia
+    // (según progreso_materias) no vuelve a ver ni a marcar sus finales, en ninguna
+    // vista por alumno. Clave: alumno en minúsculas; valor: ids de tareas a ocultar.
+    const tareaIdsFinalPorMateria = new Map<string, string[]>();
+    for (const materia of materiasArmadas) {
+      const idsFinales = (materia.tareas || [])
+        .filter((tarea) => pareceFinalExamen(tarea.nombre))
+        .map((tarea) => tarea.id);
+      if (idsFinales.length > 0) tareaIdsFinalPorMateria.set(materia.id, idsFinales);
+    }
+    const materiaIdsPorCodigoPlan = new Map<string, string[]>();
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (!codigoPlan) continue;
+      const lista = materiaIdsPorCodigoPlan.get(codigoPlan);
+      if (lista) lista.push(materiaId);
+      else materiaIdsPorCodigoPlan.set(codigoPlan, [materiaId]);
+    }
+    const ocultasBasePorAlumno = new Map<string, Set<string>>();
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (!alumnoFila) continue;
+      if (!['aprobada', 'promocionada'].includes(texto(fila.estado))) continue;
+      if (!CODIGOS_PLAN.has(texto(fila.materia_codigo))) continue;
+      const idsMaterias = materiaIdsPorCodigoPlan.get(texto(fila.materia_codigo));
+      if (!idsMaterias) continue;
+      let ocultas = ocultasBasePorAlumno.get(alumnoFila.toLowerCase());
+      if (!ocultas) {
+        ocultas = new Set<string>();
+        ocultasBasePorAlumno.set(alumnoFila.toLowerCase(), ocultas);
+      }
+      for (const materiaId of idsMaterias) {
+        for (const tareaId of tareaIdsFinalPorMateria.get(materiaId) ?? []) ocultas.add(tareaId);
+      }
+    }
+    const finalesOcultosPorAlumno: Record<string, string[]> = {};
+    for (const [alumno, ids] of ocultasBasePorAlumno) finalesOcultosPorAlumno[alumno] = [...ids];
     const todosLosAlumnos = resAlumnos.rows.map((fila) => texto(fila.nombre));
     const registradosVisibles = alumnosEnEstado(
       inscripciones,
@@ -356,16 +441,28 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
       materias: materiasVisibles,
       alumnos: alumnosVisibles,
       registrados: registradosVisibles,
-      parciales: resParciales.rows.filter((fila) => materiaVisible(texto(fila.materia_id))).map((fila) => ({
-        id: texto(fila.id),
-        materia_id: texto(fila.materia_id),
-        nombre: texto(fila.nombre),
-        fecha: texto(fila.fecha),
-        detalles: texto(fila.detalles),
-        url: texto(fila.url)
-      })),
+      parciales: resParciales.rows
+        .filter((fila) => {
+          const materiaId = texto(fila.materia_id);
+          if (!materiaVisible(materiaId)) return false;
+          if (!verTodaLaCursada && materiaIdsNoMostrar.has(materiaId)) return false;
+          return true;
+        })
+        .map((fila) => ({
+          id: texto(fila.id),
+          materia_id: texto(fila.materia_id),
+          nombre: texto(fila.nombre),
+          fecha: texto(fila.fecha),
+          detalles: texto(fila.detalles),
+          url: texto(fila.url)
+        })),
       notas: resNotasParciales.rows
-        .filter((fila) => puedeVerNotaParcial(texto(fila.alumno), texto(fila.parcial_id)))
+        .filter((fila) => {
+          if (!puedeVerNotaParcial(texto(fila.alumno), texto(fila.parcial_id))) return false;
+          const parcialMateriaId = parcialPorId.get(texto(fila.parcial_id));
+          if (!verTodaLaCursada && parcialMateriaId && materiaIdsNoMostrar.has(parcialMateriaId)) return false;
+          return true;
+        })
         .map((fila) => ({
           id: texto(fila.id),
           parcial_id: texto(fila.parcial_id),
@@ -384,17 +481,24 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
         hora_fin: texto(fila.hora_fin),
         aula: texto(fila.aula)
       })),
-      cronograma: resCronograma.rows.filter((fila) => materiaDeLaCursada(texto(fila.materia_id))).map((fila) => ({
-        id: texto(fila.id),
-        materia_id: texto(fila.materia_id),
-        fecha: texto(fila.fecha),
-        modalidad: texto(fila.modalidad),
-        tipo: texto(fila.tipo),
-        titulo: texto(fila.titulo),
-        detalles: texto(fila.detalles),
-        url: texto(fila.url),
-        origen: texto(fila.origen)
-      })),
+      cronograma: resCronograma.rows
+        .filter((fila) => {
+          const materiaId = texto(fila.materia_id);
+          if (!materiaDeLaCursada(materiaId)) return false;
+          if (!verTodaLaCursada && materiaIdsNoMostrar.has(materiaId)) return false;
+          return true;
+        })
+        .map((fila) => ({
+          id: texto(fila.id),
+          materia_id: texto(fila.materia_id),
+          fecha: texto(fila.fecha),
+          modalidad: texto(fila.modalidad),
+          tipo: texto(fila.tipo),
+          titulo: texto(fila.titulo),
+          detalles: texto(fila.detalles),
+          url: texto(fila.url),
+          origen: texto(fila.origen)
+        })),
       eventosAcademicos: resEventosAcademicos.rows.map((fila) => ({
         id: texto(fila.id),
         anio: Number(fila.anio),
@@ -417,6 +521,7 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
           nota: fila.nota == null || fila.nota === '' ? null : Number(fila.nota),
           actualizado_en: texto(fila.actualizado_en)
         })),
+      finalesOcultosPorAlumno,
       avisos: resAvisos.rows
         .filter((fila) => materiaDeLaCursada(texto(fila.materia_id)))
         .map((fila) => ({

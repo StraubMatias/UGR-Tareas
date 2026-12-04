@@ -16,9 +16,11 @@ import {
 import { NOMBRES_MESES as nombresMeses } from '../../lib/calendario-tablero';
 import { obtenerDiaSemanaHorario } from '../../lib/calendario-tablero';
 import type { EntradaRankingTablero } from '../../lib/ranking-tablero';
+import { calcularFinalesPromocionadosPorAlumno, unirFinalesOcultos } from '../../lib/promocion-finales';
 import type { EventoCalendarioAcademico, Materia, Nota, Parcial } from '../../core/cursada';
 import { etiquetaMateria } from '../../core/cursada';
 import type { Dispatch, SetStateAction } from 'react';
+import { useMemo } from 'react';
 import type { MateriaCondicionesEdicion, ProgresoPlanEdicion, TableroAdminForms } from '../../hooks/tablero-estado/types';
 
 type PlanDerivados = ReturnType<typeof calcularDerivadosPlanEstudio>;
@@ -37,6 +39,8 @@ export interface PortalVistasCursadaProps {
   registrados: string[];
   inscripciones: { alumno: string; materiaId: string }[];
   invitacionesGrupoEnviadas: InvitacionGrupoEnviadaTablero[];
+  /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
+  finalesOcultosPorAlumno: Record<string, string[]>;
   materiasMisCursadas: Materia[];
   materiaRankingVisible: string;
   setMateriaRanking: Dispatch<SetStateAction<string>>;
@@ -107,6 +111,7 @@ export default function PortalVistasCursada({
   registrados,
   inscripciones,
   invitacionesGrupoEnviadas,
+  finalesOcultosPorAlumno,
   materiasMisCursadas,
   materiaRankingVisible,
   setMateriaRanking,
@@ -163,6 +168,17 @@ export default function PortalVistasCursada({
   adminForms,
   navegarA
 }: PortalVistasCursadaProps) {
+  // Finales que no se le muestran a cada alumno: los marcados explícitos en el plan
+  // (progreso_materias) + los derivados de las condiciones de promoción (la misma
+  // fuente de verdad que la vista "Promoción"). Quien ya promocionó no rinde final.
+  const finalesOcultasPorAlumenUnidas = useMemo(
+    () => unirFinalesOcultos(
+      finalesOcultosPorAlumno,
+      calcularFinalesPromocionadosPorAlumno(alumnos, materias, parciales, notas, inscripciones)
+    ),
+    [alumnos, materias, parciales, notas, inscripciones, finalesOcultosPorAlumno]
+  );
+
   if (cargando) {
     return (
       <div className="text-center py-20 text-slate-400 text-sm font-medium flex flex-col items-center gap-3">
@@ -191,6 +207,7 @@ export default function PortalVistasCursada({
       handleGuardarNotaTareaOnBlur={acciones.handleGuardarNotaTareaOnBlur}
       recargarTablero={cargarBD}
       invitacionesGrupoEnviadas={invitacionesGrupoEnviadas}
+      finalesOcultosPorAlumno={finalesOcultasPorAlumenUnidas}
     />
   );
 

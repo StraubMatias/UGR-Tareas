@@ -72,7 +72,7 @@ export async function listarCursosDelCampus(cliente) {
     }
   }
   if (sesskey) {
-    const ajax = await conPool(['inprogress', 'future', 'past'], 4, async (classification) => {
+    const ajax = await conPool(['inprogress', 'future', 'past'], 8, async (classification) => {
       try {
         const cuerpo = JSON.stringify([{
           index: 0,
@@ -103,7 +103,7 @@ export async function listarCursosDelCampus(cliente) {
   }
 
   const cursos = [...porId.values()];
-  await conPool(cursos, 4, async (curso) => {
+  await conPool(cursos, 8, async (curso) => {
     if (!curso.nombreIncompleto) return;
     try {
       const paginaCurso = await cliente.pedir(UGR_RUTAS.curso(curso.id));

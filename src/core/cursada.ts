@@ -894,6 +894,43 @@ export const obtenerResumenTareasAlumno = (alumno: string, materias: Materia[]):
   };
 };
 
+/**
+ * Oculta de las materias las tareas (finales) por id: quien ya aprobó/promocionó
+ * la materia no rinde su final, así que esos ítems no se muestran ni se pueden
+ * marcar como hechos en su vista.
+ */
+export const ocultarFinalesPromocionados = (materias: Materia[], tareaIdsOcultas: Iterable<string>): Materia[] => {
+  const ocultas = new Set(tareaIdsOcultas);
+  if (ocultas.size === 0) return materias;
+  return materias.map((materia) => ({
+    ...materia,
+    tareas: (materia.tareas || []).filter((tarea) => !ocultas.has(tarea.id))
+  }));
+};
+
+/** Normaliza nombres de materia: sin códigos entre paréntesis, minúsculas, sin acentos. */
+export const normalizarNombreMateria = (nombre: string): string =>
+  String(nombre)
+    .replace(/\([^)]*\)/g, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[\s]+/g, ' ')
+    .trim();
+
+/**
+ * Detecta tareas que son exámenes finales (mesas de examen), con la misma regla
+ * que el sync UGR. Quien ya aprobó/promocionó la materia no los vuelve a ver.
+ */
+export const pareceFinalExamen = (nombre: string): boolean => {
+  const n = normalizarNombreMateria(nombre);
+  if (!n) return false;
+  if (/\bparcial(ito|es)?\b/.test(n)) return false;
+  if (/\b(llamado|turno)\b/.test(n)) return true;
+  if (/\bmesas?\s+de\s+examen\b/.test(n)) return true;
+  return /\bexamen\s+(final|regular)\b/.test(n);
+};
+
 export interface HistorialRegistro {
   id: string;
   materia: string;
