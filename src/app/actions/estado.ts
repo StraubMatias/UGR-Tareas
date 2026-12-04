@@ -308,7 +308,54 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
     const verTodaLaCursada = rol === 'admin';
     const materiaVisible = (materiaId: string) => verTodaLaCursada || materiasPropias.has(materiaId);
     const materiaDeLaCursada = (materiaId: string) => materiasPropias.has(materiaId);
-    const materiasVisibles = materiasArmadas.filter((materia) => materiaVisible(materia.id));
+    // Mapeo de nombre UGR -> codigo del plan para filtrar materias promocionadas
+    const normalizarNombreMateria = (nombre: string): string =>
+      String(nombre)
+        .replace(/\([^)]*\)/g, ' ')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/\p{Diacritic}/gu, '')
+        .replace(/[\s]+/g, ' ')
+        .trim();
+    const materiaCodigoPorId = new Map<string, string | null>(
+      materiasArmadas.map((m) => {
+        const planMateria = PLAN_DE_ESTUDIO.find((p) => normalizarNombreMateria(p.nombre) === normalizarNombreMateria(m.nombre));
+        return [m.id, planMateria?.codigo ?? null] as const;
+      })
+    );
+    // Codigos del plan que el usuario actual ya promocionó/aprobó
+    const codigosPromocionadosUsuario = new Set<string>();
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (alumnoFila?.toLowerCase() !== usuarioSesion.toLowerCase()) continue;
+      const estadoFila = texto(fila.estado);
+      if (!['aprobada', 'promocionada'].includes(estadoFila)) continue;
+      const codigo = texto(fila.materia_codigo);
+      if (CODIGOS_PLAN.has(codigo)) codigosPromocionadosUsuario.add(codigo);
+    }
+    // IDs de materias UGR que corresponden a materias promocionadas
+    const materiaIdsNoMostrar = new Set<string>();
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (codigoPlan && codigosPromocionadosUsuario.has(codigoPlan)) {
+        materiaIdsNoMostrar.add(materiaId);
+      }
+    }
+    // Nombre que parece un final (mesa de examen): misma regla de detección del sync UGR.
+    const pareceFinalExamen = (nombre: string): boolean => {
+      const n = normalizarNombreMateria(nombre);
+      if (!n) return false;
+      if (/\bparcial(ito|es)?\b/.test(n)) return false;
+      if (/\b(llamado|turno)\b/.test(n)) return true;
+      if (/\bmesas?\s+de\s+examen\b/.test(n)) return true;
+      return /\bexamen\s+(final|regular)\b/.test(n);
+    };
+    // El alumno que promocionó no rinde final: se ocultan esos finales de su listado.
+    const materiasVisibles = materiasArmadas
+      .filter((materia) => materiaVisible(materia.id))
+      .map((materia) => {
+        if (verTodaLaCursada || !materiaIdsNoMostrar.has(materia.id)) return materia;
+        return { ...materia, tareas: materia.tareas.filter((tarea) => !pareceFinalExamen(tarea.nombre)) };
+      });
     const todosLosAlumnos = resAlumnos.rows.map((fila) => texto(fila.nombre));
     const registradosVisibles = alumnosEnEstado(
       inscripciones,
@@ -331,33 +378,6 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
     const parcialPorId = new Map(
       resParciales.rows.map((fila) => [texto(fila.id), texto(fila.materia_id)])
     );
-    // Construir mapeo de nombres UGR -> códigos del plan para filtrar promocionadas
-    const normalizarNombreMateria = (nombre: string): string =>
-      nombre.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[\s]+/g, ' ').trim();
-    const nombreMateriaPorId = new Map(materiasArmadas.map((m) => [m.id, normalizarNombreMateria(m.nombre)]));
-    const materiaCodigoPorId = new Map<string, string | null>(
-      materiasArmadas.map((m) => {
-        const planMateria = PLAN_DE_ESTUDIO.find((p) => normalizarNombreMateria(p.nombre) === normalizarNombreMateria(m.nombre));
-        return [m.id, planMateria?.codigo ?? null] as const;
-      })
-    );
-    // Construir Set de códigos de plan promocionados para el usuario actual
-    const codigosPromocionadosUsuario = new Set<string>();
-    for (const fila of resProgreso.rows) {
-      const alumnoFila = textoONull(fila.alumno);
-      if (alumnoFila?.toLowerCase() !== usuarioSesion.toLowerCase()) continue;
-      const estadoFila = texto(fila.estado);
-      if (!['aprobada', 'promocionada'].includes(estadoFila)) continue;
-      const codigo = texto(fila.materia_codigo);
-      if (CODIGOS_PLAN.has(codigo)) codigosPromocionadosUsuario.add(codigo);
-    }
-    // Identificar IDs de materias UGR que corresponden a promocionadas
-    const materiaIdsNoMostrar = new Set<string>();
-    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
-      if (codigoPlan && codigosPromocionadosUsuario.has(codigoPlan)) {
-        materiaIdsNoMostrar.add(materiaId);
-      }
-    }
     const puedeVerNotaParcial = (alumno: string, parcialId: string) => {
       if (verTodaLaCursada) return true;
       const materiaId = parcialPorId.get(parcialId);
