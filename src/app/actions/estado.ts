@@ -65,6 +65,7 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
           detalles: texto(fila.detalles)
         })),
         progresoPlan: [],
+        finalesOcultosPorAlumno: {},
         avisos: [],
         inscripciones: []
       };
@@ -356,6 +357,42 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
         if (verTodaLaCursada || !materiaIdsNoMostrar.has(materia.id)) return materia;
         return { ...materia, tareas: materia.tareas.filter((tarea) => !pareceFinalExamen(tarea.nombre)) };
       });
+    // Finales a ocultar por alumno: cada estudiante que aprobó/promocionó una materia
+    // (según progreso_materias) no vuelve a ver ni a marcar sus finales, en ninguna
+    // vista por alumno. Clave: alumno en minúsculas; valor: ids de tareas a ocultar.
+    const tareaIdsFinalPorMateria = new Map<string, string[]>();
+    for (const materia of materiasArmadas) {
+      const idsFinales = (materia.tareas || [])
+        .filter((tarea) => pareceFinalExamen(tarea.nombre))
+        .map((tarea) => tarea.id);
+      if (idsFinales.length > 0) tareaIdsFinalPorMateria.set(materia.id, idsFinales);
+    }
+    const materiaIdsPorCodigoPlan = new Map<string, string[]>();
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (!codigoPlan) continue;
+      const lista = materiaIdsPorCodigoPlan.get(codigoPlan);
+      if (lista) lista.push(materiaId);
+      else materiaIdsPorCodigoPlan.set(codigoPlan, [materiaId]);
+    }
+    const ocultasBasePorAlumno = new Map<string, Set<string>>();
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (!alumnoFila) continue;
+      if (!['aprobada', 'promocionada'].includes(texto(fila.estado))) continue;
+      if (!CODIGOS_PLAN.has(texto(fila.materia_codigo))) continue;
+      const idsMaterias = materiaIdsPorCodigoPlan.get(texto(fila.materia_codigo));
+      if (!idsMaterias) continue;
+      let ocultas = ocultasBasePorAlumno.get(alumnoFila.toLowerCase());
+      if (!ocultas) {
+        ocultas = new Set<string>();
+        ocultasBasePorAlumno.set(alumnoFila.toLowerCase(), ocultas);
+      }
+      for (const materiaId of idsMaterias) {
+        for (const tareaId of tareaIdsFinalPorMateria.get(materiaId) ?? []) ocultas.add(tareaId);
+      }
+    }
+    const finalesOcultosPorAlumno: Record<string, string[]> = {};
+    for (const [alumno, ids] of ocultasBasePorAlumno) finalesOcultosPorAlumno[alumno] = [...ids];
     const todosLosAlumnos = resAlumnos.rows.map((fila) => texto(fila.nombre));
     const registradosVisibles = alumnosEnEstado(
       inscripciones,
@@ -484,6 +521,7 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
           nota: fila.nota == null || fila.nota === '' ? null : Number(fila.nota),
           actualizado_en: texto(fila.actualizado_en)
         })),
+      finalesOcultosPorAlumno,
       avisos: resAvisos.rows
         .filter((fila) => materiaDeLaCursada(texto(fila.materia_id)))
         .map((fila) => ({

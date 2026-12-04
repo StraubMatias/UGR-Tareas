@@ -20,7 +20,8 @@ import {
   tareaEstaHabilitada,
   obtenerDiasHastaApertura,
   obtenerTextoApertura,
-  tituloVisibleMateria
+  tituloVisibleMateria,
+  ocultarFinalesPromocionados
 } from '../src/core/cursada.ts';
 
 test('defensa oral pendiente queda separada de una entrega final calificada', () => {
@@ -366,4 +367,33 @@ test('tituloVisibleMateria omite el código del campus', () => {
     tituloVisibleMateria('(V.TUCS.2.12.1) GESTIÓN DE ACTIVOS DE LA INFORMACIÓN'),
     'GESTIÓN DE ACTIVOS DE LA INFORMACIÓN'
   );
+});
+
+test('ocultarFinalesPromocionados oculta solo las tareas por id y respeta el resto', () => {
+  const materias = [
+    {
+      id: 'm1',
+      nombre: 'Gestión',
+      tareas: [
+        { id: 't1', nombre: 'TP 1', inicio: 'Sin fecha', fin: '2026-10-01', completadoPor: [], conNota: false },
+        { id: 't2', nombre: 'Examen Final', inicio: 'Sin fecha', fin: '2026-12-01', completadoPor: [], conNota: true }
+      ]
+    },
+    {
+      id: 'm2',
+      nombre: 'Cifrado',
+      tareas: [
+        { id: 't3', nombre: 'Examen Final (libre)', inicio: 'Sin fecha', fin: '2026-12-10', completadoPor: [], conNota: true }
+      ]
+    }
+  ];
+  // Sin nada que ocultar, devuelve la misma referencia.
+  assert.equal(ocultarFinalesPromocionados(materias, []), materias);
+  // Oculta los finales por id y deja intactas las demás tareas y materias.
+  const filtradas = ocultarFinalesPromocionados(materias, ['t2', 't3']);
+  assert.deepEqual(filtradas.map((m) => m.tareas.map((t) => t.id)), [['t1'], []]);
+  assert.notEqual(filtradas[0], materias[0]);
+  // No muta la entrada.
+  assert.equal(materias[0].tareas.length, 2);
+  assert.equal(materias[1].tareas.length, 1);
 });

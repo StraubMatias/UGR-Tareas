@@ -7,6 +7,7 @@ import {
   acentoVisualMateria,
   obtenerIconoMateria,
   tituloVisibleMateria,
+  ocultarFinalesPromocionados,
   type Materia,
   type Tarea
 } from '../core/cursada';
@@ -39,6 +40,8 @@ interface Props {
   handleGuardarNotaTareaOnBlur: (tareaId: string, alumno: string) => void;
   recargarTablero?: (mostrarCarga?: boolean) => void | Promise<unknown>;
   invitacionesGrupoEnviadas?: InvitacionGrupoEnviadaTablero[];
+  /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
+  finalesOcultosPorAlumno?: Record<string, string[]>;
 }
 
 export default function EstadoAlumno({ alumno, materias, inscripciones = [], abierto, alAlternar, esAdmin = false, ...acciones }: Props) {
@@ -50,7 +53,10 @@ export default function EstadoAlumno({ alumno, materias, inscripciones = [], abi
   const idsCursada = propia
     ? suyas
     : materiasEnComun(inscripciones, acciones.usuarioActual || '', alumno);
-  const materiasDelAlumno = materias.filter((materia) => idsCursada.has(materia.id));
+  const materiasDelAlumno = ocultarFinalesPromocionados(
+    materias.filter((materia) => idsCursada.has(materia.id)),
+    acciones.finalesOcultosPorAlumno?.[alumno.toLowerCase()] ?? []
+  );
   const resumen = obtenerResumenTareasAlumno(alumno, materiasDelAlumno);
   const avisoCursada = propia && suyas.size === 0
     ? 'Tu cuenta todavía no tiene cursada'
