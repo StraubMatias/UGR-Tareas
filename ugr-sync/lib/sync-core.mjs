@@ -202,6 +202,7 @@ async function leerNotasDeEnlaces({
   const cargadas = [];
   const noLeidas = [];
   const pendientesEntrega = [];
+  const aGuardar = [];
   await conPool(aConsultar, 8, async (fila) => {
     try {
       if (esUrlAssign(fila.url) && esTareaBuzonEntregasMultiples(fila.nombre) && !procesarEntregasAssign) {
@@ -259,17 +260,9 @@ async function leerNotasDeEnlaces({
       };
       notas.push(item);
 
-      // Optimizamos: solo guardamos si realmente hay cambios o datos nuevos
-      if (guardar && alumnoId && (item.nota != null || item.entregada)) {
-        try {
-          const escrito = await aplicarProgresoCampus({ db, progreso: [item], alumnoId, alumnoNombre });
-          cargadas.push(...escrito.cargadas);
-          pendientesEntrega.push(...(escrito.pendientesEntrega || []));
-        } catch (dbError) {
-          console.error(`Error guardando progreso para ${fila.nombre}:`, dbError);
-          // No abortamos todo el sync si falla un guardado
-        }
-      }
+      // Se guarda todo en un solo batch al final: una escritura por enlace
+      // multiplicaba los round-trips a la base.
+      if (guardar && alumnoId && (item.nota != null || item.entregada)) aGuardar.push(item);
     } catch (error) {
       // Log más detallado para debug sin romper el flujo
       console.warn(`Fallo procesando ${fila.nombre || fila.url}: ${error?.message || 'Error desconocido'}`);
@@ -281,6 +274,16 @@ async function leerNotasDeEnlaces({
       }
     }
   });
+  if (aGuardar.length > 0) {
+    try {
+      const escrito = await aplicarProgresoCampus({ db, progreso: aGuardar, alumnoId, alumnoNombre });
+      cargadas.push(...escrito.cargadas);
+      pendientesEntrega.push(...(escrito.pendientesEntrega || []));
+    } catch (error) {
+      // Si la escritura falla, lo que ya se leyó del campus no se pierde.
+      console.error('No se pudo guardar el progreso leído del campus:', error?.message || error);
+    }
+  }
   return { notas, cargadas, noLeidas, pendientesEntrega };
 }
 
@@ -314,6 +317,22 @@ async function fingerprintEntregasAssign(db, tareaId, alumnoId) {
   );
 }
 
+/** Huellas de varios buzones en una sola consulta, para la precarga del lote. */
+async function fingerprintsEntregasAssignLote(db, tareaIds, alumnoId) {
+  const mapa = new Map();
+  if (!Array.isArray(tareaIds) || tareaIds.length === 0) return mapa;
+  const res = await db.execute({
+    sql: `SELECT tarea_id, numero, indice_entrega, es_activa, estado, nota FROM tareas_entregas
+          WHERE tarea_id IN (${tareaIds.map(() => '?').join(', ')}) AND alumno_id = ? ORDER BY tarea_id, numero`,
+    args: [...tareaIds, alumnoId]
+  });
+  for (const fila of res.rows || []) {
+    if (!mapa.has(fila.tarea_id)) mapa.set(fila.tarea_id, []);
+    mapa.get(fila.tarea_id).push([fila.numero, fila.indice_entrega, fila.es_activa, fila.estado, fila.nota]);
+  }
+  return mapa;
+}
+
 /** Corre primero en cada lote de materias: entregas múltiples + devoluciones Word. */
 export async function sincronizarHitosAssignEnMaterias({
   cliente,
@@ -327,17 +346,31 @@ export async function sincronizarHitosAssignEnMaterias({
   const lineasInforme = [];
   const notasCargadas = [];
   const tareasEntregasActualizadas = [];
+  const idsSinNota = [];
   if (!filas.length || !alumnoId) return { lineasInforme, notasCargadas, tareas: 0, tareasEntregasActualizadas };
+
+  // Precarga batch: dos consultas para todos los buzones, en vez de tres por buzón.
+  const idsFilas = filas.map((fila) => fila.id);
+  const [resEntregasPre, huellasAntes] = await Promise.all([
+    db.execute({
+      sql: `SELECT tarea_id, es_activa, nota, sincronizado_en FROM tareas_entregas
+            WHERE tarea_id IN (${idsFilas.map(() => '?').join(', ')}) AND alumno_id = ?`,
+      args: [...idsFilas, alumnoId]
+    }),
+    fingerprintsEntregasAssignLote(db, idsFilas, alumnoId)
+  ]);
+  const entregasPorTarea = new Map();
+  for (const fila of resEntregasPre.rows || []) {
+    if (!entregasPorTarea.has(fila.tarea_id)) entregasPorTarea.set(fila.tarea_id, []);
+    entregasPorTarea.get(fila.tarea_id).push(fila);
+  }
 
   await conPool(filas, 8, async (fila) => {
     try {
-      const entregasDb = await db.execute({
-        sql: 'SELECT es_activa, nota, sincronizado_en FROM tareas_entregas WHERE tarea_id = ? AND alumno_id = ?',
-        args: [fila.id, alumnoId]
-      });
-      if (debeOmitirSyncHitosAssign(entregasDb.rows)) return;
+      const entregasPrevia = entregasPorTarea.get(fila.id) || [];
+      if (debeOmitirSyncHitosAssign(entregasPrevia)) return;
 
-      const huellaAntes = await fingerprintEntregasAssign(db, fila.id, alumnoId);
+      const huellaAntes = JSON.stringify(huellasAntes.get(fila.id) || []);
       const pagina = await cliente.pedir(fila.url);
       if (!pagina?.html || pagina.es_requiere_login) {
         lineasInforme.push(`No se pudo abrir el buzón «${fila.nombre}» en UGR Virtual.`);
@@ -416,16 +449,25 @@ export async function sincronizarHitosAssignEnMaterias({
           lineasInforme.push(`«${fila.nombre}»: entregas guardadas; no pudimos escribir la nota en el tablero (${detalle}).`);
         }
       } else if (resumen?.notaParaTablero != null && !resumen.entregada) {
-        await db.execute({
-          sql: `DELETE FROM notas_tareas WHERE tarea_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
-          args: [fila.id, alumnoId, alumnoNombre || '']
-        });
+        idsSinNota.push(fila.id);
       }
     } catch (error) {
       const detalle = String(error?.message || 'error').slice(0, 100);
       lineasInforme.push(`Error al leer entregas de «${fila.nombre}» (${detalle}).`);
     }
   });
+
+  // Buzones sin nota: una sola borra batch de la nota vieja, en vez de una por buzón.
+  if (idsSinNota.length > 0) {
+    try {
+      await db.execute({
+        sql: `DELETE FROM notas_tareas WHERE tarea_id IN (${idsSinNota.map(() => '?').join(', ')}) AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))`,
+        args: [...idsSinNota, alumnoId, alumnoNombre || '']
+      });
+    } catch (error) {
+      console.error('No se pudo limpiar la nota de buzones sin nota:', error?.message || error);
+    }
+  }
 
   return { lineasInforme, notasCargadas, tareas: filas.length, tareasEntregasActualizadas };
 }
@@ -450,20 +492,27 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
       return coincidencia ? [{ curso, coincidencia }] : [];
     });
 
-  await moverTareasQueSonParciales({
-    db,
-    materiaIds: [...new Set(mapeos.map((item) => item.coincidencia.materia.id).filter(Boolean))]
-  });
+  try {
+    await moverTareasQueSonParciales({
+      db,
+      materiaIds: [...new Set(mapeos.map((item) => item.coincidencia.materia.id).filter(Boolean))]
+    });
+  } catch (error) {
+    // Un fallo en el movimiento no frena el resto de la sincronización.
+    console.error('No se pudieron mover tareas que son parciales:', error?.message || error);
+  }
 
   // 3) OPTIMIZACIÓN: Cargar TODOS los datos DB de una vez antes del procesamiento
   // Esto reduce O(N) consultas a 3 consultas batch, mejorando drásticamente el rendimiento.
   const materiaIdsAMapear = mapeos.map((m) => m.coincidencia.materia.id).filter(Boolean);
   
-  const [resTodasTareas, resTodosParciales, resTodosHorarios] = await Promise.all([
-    db.execute({ sql: 'SELECT id, nombre, url, inicio, fin, materia_id FROM tareas WHERE materia_id IN (?)', args: [materiaIdsAMapear] }),
-    db.execute({ sql: 'SELECT id, nombre, fecha, url, materia_id FROM parciales WHERE materia_id IN (?)', args: [materiaIdsAMapear] }),
-    db.execute({ sql: 'SELECT dia, materia_id FROM horarios WHERE materia_id IN (?) AND alumno_id IS NULL', args: [materiaIdsAMapear] }).catch(() => ({ rows: [] }))
-  ]);
+  const [resTodasTareas, resTodosParciales, resTodosHorarios] = materiaIdsAMapear.length > 0
+    ? await Promise.all([
+        db.execute({ sql: `SELECT id, nombre, url, inicio, fin, materia_id FROM tareas WHERE materia_id IN (${materiaIdsAMapear.map(() => '?').join(', ')})`, args: materiaIdsAMapear }),
+        db.execute({ sql: `SELECT id, nombre, fecha, url, materia_id FROM parciales WHERE materia_id IN (${materiaIdsAMapear.map(() => '?').join(', ')})`, args: materiaIdsAMapear }),
+        db.execute({ sql: `SELECT dia, materia_id FROM horarios WHERE materia_id IN (${materiaIdsAMapear.map(() => '?').join(', ')}) AND alumno_id IS NULL`, args: materiaIdsAMapear }).catch(() => ({ rows: [] }))
+      ])
+    : [{ rows: [] }, { rows: [] }, { rows: [] }];
 
   // Crear maps de lookup por materia_id para acceso instantáneo sin queries adicionales
   const tareasPorMateria = new Map();
@@ -755,88 +804,127 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
 // El calendario del curso trae las clases y los vencimientos que el overview no
 // muestra. Completa fechas vacías o distintas y arma el cronograma que falta.
 export async function moverTareasQueSonParciales({ db, materiaIds }) {
-  let movidas = 0;
-  for (const materiaId of [...new Set((materiaIds || []).filter(Boolean))]) {
-    const tareas = await db.execute({
-      sql: 'SELECT id, nombre, inicio, fin, url, detalles FROM tareas WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    const parciales = await db.execute({
-      sql: 'SELECT id, nombre, fecha, url FROM parciales WHERE materia_id = ?',
-      args: [materiaId]
-    });
-    let horarios = { rows: [] };
-    try {
-      horarios = await db.execute({
-        sql: 'SELECT dia FROM horarios WHERE materia_id = ? AND alumno_id IS NULL',
-        args: [materiaId]
-      });
-    } catch {
-      horarios = { rows: [] };
+  const idsMaterias = [...new Set((materiaIds || []).filter(Boolean))];
+  if (idsMaterias.length === 0) return 0;
+  // Toda la entrada en 3 consultas batch, en vez de 3 por materia.
+  const [resTareas, resParciales, resHorarios] = idsMaterias.length > 0
+    ? await Promise.all([
+        db.execute({
+          sql: `SELECT id, nombre, inicio, fin, url, detalles, materia_id FROM tareas WHERE materia_id IN (${idsMaterias.map(() => '?').join(', ')})`,
+          args: idsMaterias
+        }),
+        db.execute({
+          sql: `SELECT id, nombre, fecha, url, materia_id FROM parciales WHERE materia_id IN (${idsMaterias.map(() => '?').join(', ')})`,
+          args: idsMaterias
+        }),
+        db.execute({
+          sql: `SELECT dia, materia_id FROM horarios WHERE materia_id IN (${idsMaterias.map(() => '?').join(', ')}) AND alumno_id IS NULL`,
+          args: idsMaterias
+        }).catch(() => ({ rows: [] }))
+      ])
+    : [{ rows: [] }, { rows: [] }, { rows: [] }];
+  const agruparPorMateria = (rows) => {
+    const mapa = new Map();
+    for (const fila of rows || []) {
+      if (!mapa.has(fila.materia_id)) mapa.set(fila.materia_id, []);
+      mapa.get(fila.materia_id).push(fila);
     }
-    for (const tarea of tareas.rows) {
+    return mapa;
+  };
+  const tareasPorMateria = agruparPorMateria(resTareas.rows);
+  const parcialesPorMateria = agruparPorMateria(resParciales.rows);
+  const horariosPorMateria = agruparPorMateria(resHorarios.rows);
+  const claveNotaParcial = (parcialId, alumnoId, alumno) =>
+    `${parcialId}|${String(alumnoId || '').toLowerCase()}|${String(alumno || '').toLowerCase()}`;
+
+  let movidas = 0;
+  const escrituras = [];
+  const tareasAMover = [];
+  for (const materiaId of idsMaterias) {
+    const parcialesMateria = parcialesPorMateria.get(materiaId) || [];
+    const horariosDia = (horariosPorMateria.get(materiaId) || []).map((fila) => fila.dia);
+    for (const tarea of tareasPorMateria.get(materiaId) || []) {
       if (!actividadEsParcialDeCursada(tarea)) continue;
-      const fecha = fechaDeEvaluacion(tarea, horarios.rows);
+      const fecha = fechaDeEvaluacion(tarea, horariosDia);
       if (!fecha) continue;
-      let parcial = coincidirParcial({ parciales: parciales.rows, nombre: tarea.nombre, fin: fecha });
+      let parcial = coincidirParcial({ parciales: parcialesMateria, nombre: tarea.nombre, fin: fecha });
       if (!parcial) {
         const id = `parcial_${randomUUID()}`;
-        await db.execute({
+        parcial = { id, nombre: tarea.nombre, fecha };
+        parcialesMateria.push(parcial);
+        escrituras.push({
           sql: 'INSERT INTO parciales (id, materia_id, nombre, fecha, detalles, url) VALUES (?, ?, ?, ?, ?, ?)',
           args: [id, materiaId, String(tarea.nombre).slice(0, 100), fecha, tarea.detalles || 'Importada desde UGR Virtual', tarea.url || '']
         });
-        parcial = { id, nombre: tarea.nombre, fecha };
-        parciales.rows.push(parcial);
       }
-      const notas = await db.execute({
-        sql: 'SELECT alumno_id, alumno, nota FROM notas_tareas WHERE tarea_id = ?',
-        args: [tarea.id]
-      });
-      for (const nota of notas.rows) {
-        const existe = await db.execute({
-          sql: 'SELECT id FROM notas_parciales WHERE parcial_id = ? AND (alumno_id = ? OR LOWER(alumno) = LOWER(?))',
-          args: [parcial.id, nota.alumno_id || '', nota.alumno || '']
-        });
-        if (existe.rows.length > 0) continue;
-        await db.execute({
-          sql: 'INSERT INTO notas_parciales (id, parcial_id, alumno_id, alumno, nota) VALUES (?, ?, ?, ?, ?)',
-          args: [`nota_${parcial.id}_${nota.alumno_id || nota.alumno}`, parcial.id, nota.alumno_id || '', nota.alumno || '', nota.nota]
-        });
-      }
-      await db.execute({ sql: 'DELETE FROM completadas WHERE tarea_id = ?', args: [tarea.id] });
-      await db.execute({ sql: 'DELETE FROM notas_tareas WHERE tarea_id = ?', args: [tarea.id] });
-      for (const sql of [
-        'DELETE FROM integrantes_tareas WHERE tarea_id = ?',
-        'DELETE FROM grupos_tareas WHERE tarea_id = ?'
-      ]) {
-        try {
-          await db.execute({ sql, args: [tarea.id] });
-        } catch {
-          // La tarea puede no tener grupo.
-        }
-      }
-      await db.execute({ sql: 'DELETE FROM tareas WHERE id = ?', args: [tarea.id] });
       movidas += 1;
+      tareasAMover.push({ tarea, parcial });
     }
   }
+  // Las notas que estaban en la tarea vieja se migran al nuevo parcial:
+  // dos lecturas batch en vez de una por fila.
+  const idsTarea = [...new Set(tareasAMover.map(({ tarea }) => tarea.id))];
+  const idsParcial = [...new Set(tareasAMover.map(({ parcial }) => parcial.id))];
+  const [resNotas, resNotasParciales] = idsTarea.length > 0 && idsParcial.length > 0
+    ? await Promise.all([
+        db.execute({ sql: `SELECT tarea_id, alumno_id, alumno, nota FROM notas_tareas WHERE tarea_id IN (${idsTarea.map(() => '?').join(', ')})`, args: idsTarea }),
+        db.execute({ sql: `SELECT parcial_id, alumno_id, alumno FROM notas_parciales WHERE parcial_id IN (${idsParcial.map(() => '?').join(', ')})`, args: idsParcial })
+      ])
+    : [{ rows: [] }, { rows: [] }];
+  const yaConNota = new Set(resNotasParciales.rows.map((fila) => claveNotaParcial(fila.parcial_id, fila.alumno_id, fila.alumno)));
+  const yaPlanificadas = new Set();
+  for (const { tarea, parcial } of tareasAMover) {
+    for (const nota of resNotas.rows.filter((fila) => fila.tarea_id === tarea.id)) {
+      const clave = claveNotaParcial(parcial.id, nota.alumno_id, nota.alumno);
+      if (yaConNota.has(clave) || yaPlanificadas.has(clave)) continue;
+      yaPlanificadas.add(clave);
+      escrituras.push({
+        sql: 'INSERT INTO notas_parciales (id, parcial_id, alumno_id, alumno, nota) VALUES (?, ?, ?, ?, ?)',
+        args: [`nota_${parcial.id}_${nota.alumno_id || nota.alumno}`, parcial.id, nota.alumno_id || '', nota.alumno || '', nota.nota]
+      });
+    }
+  }
+  // Si la tarea no tenía grupo, estas borradas no tocan nada.
+  for (const sql of [
+    `DELETE FROM integrantes_tareas WHERE tarea_id IN (${idsTarea.map(() => '?').join(', ')})`,
+    `DELETE FROM grupos_tareas WHERE tarea_id IN (${idsTarea.map(() => '?').join(', ')})`
+  ]) {
+    try {
+      await db.execute({ sql, args: idsTarea });
+    } catch {
+      // Sin grupo (o sin tabla) no hay nada que borrar.
+    }
+  }
+  if (idsTarea.length > 0) {
+    escrituras.push(
+      { sql: `DELETE FROM completadas WHERE tarea_id IN (${idsTarea.map(() => '?').join(', ')})`, args: idsTarea },
+      { sql: `DELETE FROM notas_tareas WHERE tarea_id IN (${idsTarea.map(() => '?').join(', ')})`, args: idsTarea },
+      { sql: `DELETE FROM tareas WHERE id IN (${idsTarea.map(() => '?').join(', ')})`, args: idsTarea }
+    );
+  }
+  if (escrituras.length > 0) await db.batch(escrituras, 'write');
   return movidas;
 }
 
 // Si la materia todavía no dice cómo se regulariza y cómo se promociona, se lee
 // la metodología del aula. Lo que ya estaba cargado no se pisa.
 export async function completarCondicionesCampus({ db, cliente, mapeos }) {
-  const pendientes = [];
-  for (const mapeo of mapeos || []) {
+  // Una sola consulta para todas las materias: solo las que no traen
+  // condiciones se van a leer del campus.
+  const idsMateria = [...new Set((mapeos || []).map((mapeo) => mapeo?.coincidencia?.materia?.id).filter(Boolean))];
+  const sinCondiciones = new Set(idsMateria);
+  if (idsMateria.length > 0) {
+    const res = await db.execute({
+      sql: `SELECT id, condiciones FROM materias WHERE id IN (${idsMateria.map(() => '?').join(', ')})`,
+      args: idsMateria
+    });
+    for (const fila of res.rows || []) if (String(fila.condiciones || '').trim()) sinCondiciones.delete(fila.id);
+  }
+  const pendientes = (mapeos || []).flatMap((mapeo) => {
     const materiaId = mapeo?.coincidencia?.materia?.id;
     const cursoId = mapeo?.curso?.id;
-    if (!materiaId || !cursoId) continue;
-    const fila = await db.execute({
-      sql: 'SELECT condiciones FROM materias WHERE id = ?',
-      args: [materiaId]
-    });
-    if (String(fila.rows[0]?.condiciones || '').trim()) continue;
-    pendientes.push({ materiaId, cursoId });
-  }
+    return materiaId && cursoId && sinCondiciones.has(materiaId) ? [{ materiaId, cursoId }] : [];
+  });
   const hechas = [];
   await conPool(pendientes, 8, async ({ materiaId, cursoId }) => {
     try {
@@ -870,12 +958,24 @@ async function leerCondicionesDeCurso(cliente, cursoId) {
     const recurso = await cliente.pedir(enlace.href);
     const archivo = urlArchivoDeRecurso(recurso.html);
     if (!archivo) continue;
-    const respuesta = await fetch(archivo, {
-      headers: {
-        Cookie: cabeceraCookies(cliente.jar),
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; tareasUGR-sync/0.1)'
-      }
-    });
+    // El archivo puede ser un PDF grande: tope de 30s para que un CDN colgado
+    // no se quede agarrando un worker del pool.
+    const control = new AbortController();
+    const temporizador = setTimeout(() => control.abort(), 30000);
+    let respuesta;
+    try {
+      respuesta = await fetch(archivo, {
+        headers: {
+          Cookie: cabeceraCookies(cliente.jar),
+          'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64; tareasUGR-sync/0.1)'
+        },
+        signal: control.signal
+      });
+    } catch {
+      clearTimeout(temporizador);
+      continue;
+    }
+    clearTimeout(temporizador);
     if (!respuesta.ok) continue;
     const texto = textoDeArchivoCampus(Buffer.from(await respuesta.arrayBuffer()));
     const condiciones = interpretarCondiciones(texto);
@@ -885,24 +985,30 @@ async function leerCondicionesDeCurso(cliente, cursoId) {
 }
 
 async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, periodoId }) {
-  const pendientes = [];
-  for (const mapeo of mapeos) {
-    const materiaId = mapeo?.coincidencia?.materia?.id;
-    if (!materiaId) continue;
+  // Las materias que ya tienen cronograma oficial o manual no se re-consultan en el campus.
+  const idsMateria = [...new Set((mapeos || []).map((mapeo) => mapeo?.coincidencia?.materia?.id).filter(Boolean))];
+  const yaConCronograma = new Set();
+  if (idsMateria.length > 0) {
     const ya = await db.execute({
-      sql: "SELECT 1 FROM cronograma_eventos WHERE materia_id = ? AND origen IN ('manual', 'oficial') LIMIT 1",
-      args: [materiaId]
+      sql: `SELECT DISTINCT materia_id FROM cronograma_eventos WHERE materia_id IN (${idsMateria.map(() => '?').join(', ')}) AND origen IN ('manual', 'oficial')`,
+      args: idsMateria
     });
-    if (ya.rows.length > 0) continue;
-    pendientes.push(mapeo);
+    for (const fila of ya.rows || []) yaConCronograma.add(fila.materia_id);
   }
+  const pendientes = (mapeos || []).filter((mapeo) => {
+    const materiaId = mapeo?.coincidencia?.materia?.id;
+    return materiaId && !yaConCronograma.has(materiaId);
+  });
+  // El periodo se usa en todos los cursos: una sola consulta, afuera del pool.
+  const periodo = periodoId
+    ? await db.execute({ sql: 'SELECT anio, cuatrimestre FROM periodos WHERE id = ?', args: [periodoId] })
+    : { rows: [] };
+  const anio = Number(periodo.rows[0]?.anio) || new Date().getFullYear();
+  const cuatrimestre = Number(periodo.rows[0]?.cuatrimestre) || 2;
   const paginas = await conPool(pendientes, 8, async ({ curso, coincidencia }) => {
     try {
       const proximos = await cliente.pedir(UGR_RUTAS.calendarioCurso(curso.id));
       const eventos = extraerEventosCalendario(proximos.html);
-      const periodo = periodoId ? await db.execute({ sql: 'SELECT anio, cuatrimestre FROM periodos WHERE id = ?', args: [periodoId] }) : { rows: [] };
-      const anio = Number(periodo.rows[0]?.anio) || new Date().getFullYear();
-      const cuatrimestre = Number(periodo.rows[0]?.cuatrimestre) || 2;
       const meses = await conPool(timestampsDeMesesDelPeriodo(anio, cuatrimestre), 4, async (time) => {
         const pagina = await cliente.pedir(UGR_RUTAS.calendarioMes(curso.id, time));
         return extraerEventosCalendario(pagina.html);
@@ -919,19 +1025,37 @@ async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, perio
   const parchesTareas = new Map();
   const parchesParciales = new Map();
 
+  // Actividades y horarios de cada materia en batch, en vez de 3 consultas por curso.
+  const idsConEventos = [...new Set(paginas.filter(Boolean).map((pagina) => pagina.materiaId))];
+  const [resTareasCal, resParcialesCal, resHorariosCal] = idsConEventos.length > 0
+    ? await Promise.all([
+        db.execute({ sql: `SELECT id, nombre, inicio, fin, materia_id FROM tareas WHERE materia_id IN (${idsConEventos.map(() => '?').join(', ')})`, args: idsConEventos }),
+        db.execute({ sql: `SELECT id, nombre, fecha, materia_id FROM parciales WHERE materia_id IN (${idsConEventos.map(() => '?').join(', ')})`, args: idsConEventos }),
+        db.execute({
+          sql: `SELECT dia, materia_id, hora_inicio AS horaInicio, hora_fin AS horaFin FROM horarios WHERE materia_id IN (${idsConEventos.map(() => '?').join(', ')}) AND alumno_id IS NULL`,
+          args: idsConEventos
+        }).catch(() => ({ rows: [] }))
+      ])
+    : [{ rows: [] }, { rows: [] }, { rows: [] }];
+  const porMateria = (rows) => {
+    const mapa = new Map();
+    for (const fila of rows || []) {
+      if (!mapa.has(fila.materia_id)) mapa.set(fila.materia_id, []);
+      mapa.get(fila.materia_id).push(fila);
+    }
+    return mapa;
+  };
+  const tareasCalPorMateria = porMateria(resTareasCal.rows);
+  const parcialesCalPorMateria = porMateria(resParcialesCal.rows);
+  const horariosCalPorMateria = porMateria(resHorariosCal.rows);
+
   for (const pagina of paginas) {
     if (!pagina) continue;
-    const tareas = await db.execute({
-      sql: 'SELECT id, nombre, inicio, fin FROM tareas WHERE materia_id = ?',
-      args: [pagina.materiaId]
-    });
-    const parciales = await db.execute({
-      sql: 'SELECT id, nombre, fecha FROM parciales WHERE materia_id = ?',
-      args: [pagina.materiaId]
-    });
+    const tareas = tareasCalPorMateria.get(pagina.materiaId) || [];
+    const parciales = parcialesCalPorMateria.get(pagina.materiaId) || [];
     const actividades = [
-      ...tareas.rows.map((fila) => ({ id: fila.id, nombre: fila.nombre, tabla: 'tareas', inicio: fila.inicio, fin: fila.fin })),
-      ...parciales.rows.map((fila) => ({ id: fila.id, nombre: fila.nombre, tabla: 'parciales', fin: fila.fecha })),
+      ...tareas.map((fila) => ({ id: fila.id, nombre: fila.nombre, tabla: 'tareas', inicio: fila.inicio, fin: fila.fin })),
+      ...parciales.map((fila) => ({ id: fila.id, nombre: fila.nombre, tabla: 'parciales', fin: fila.fecha })),
       ...detectadas.filter((item) => item.materiaId === pagina.materiaId).map((item) => ({
         id: item.idMoodle, nombre: item.nombre, tabla: 'nueva', inicio: item.inicio, fin: item.fin
       }))
@@ -941,13 +1065,8 @@ async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, perio
       actividades,
       materiaId: pagina.materiaId
     });
-    const guardados = await db.execute({
-      sql: `SELECT dia, hora_inicio AS horaInicio, hora_fin AS horaFin
-            FROM horarios WHERE materia_id = ? AND alumno_id IS NULL`,
-      args: [pagina.materiaId]
-    });
     const horariosDeLaMateria = [
-      ...guardados.rows.map((fila) => ({
+      ...(horariosCalPorMateria.get(pagina.materiaId) || []).map((fila) => ({
         dia: Number(fila.dia),
         horaInicio: String(fila.horaInicio),
         horaFin: String(fila.horaFin)
@@ -1000,14 +1119,34 @@ async function leerProgresoCampus({ cliente, db, mapeos, detectadas, alumnoId })
       return { materiaId, notas: [] };
     }
   });
+  // Tareas y parciales de todas las materias en dos consultas batch, en vez
+  // de dos por libreta.
+  const idsMateria = [...new Set((mapeos || []).map((mapeo) => mapeo.coincidencia.materia.id).filter(Boolean))];
+  const [resTareasProgreso, resParcialesProgreso] = idsMateria.length > 0
+    ? await Promise.all([
+        db.execute({ sql: `SELECT id, nombre, materia_id FROM tareas WHERE materia_id IN (${idsMateria.map(() => '?').join(', ')})`, args: idsMateria }),
+        db.execute({ sql: `SELECT id, nombre, fecha, materia_id FROM parciales WHERE materia_id IN (${idsMateria.map(() => '?').join(', ')})`, args: idsMateria })
+      ])
+    : [{ rows: [] }, { rows: [] }];
+  const porMateria = (rows) => {
+    const mapa = new Map();
+    for (const fila of rows || []) {
+      if (!mapa.has(fila.materia_id)) mapa.set(fila.materia_id, []);
+      mapa.get(fila.materia_id).push(fila);
+    }
+    return mapa;
+  };
+  const tareasProgresoPorMateria = porMateria(resTareasProgreso.rows);
+  const parcialesProgresoPorMateria = porMateria(resParcialesProgreso.rows);
   const progresoAlumno = [];
   for (const libreta of libretas) {
-    const tareas = await db.execute({ sql: 'SELECT id, nombre FROM tareas WHERE materia_id = ?', args: [libreta.materiaId] });
-    const parciales = await db.execute({ sql: 'SELECT id, nombre, fecha FROM parciales WHERE materia_id = ?', args: [libreta.materiaId] });
+    if (!libreta?.materiaId) continue;
+    const tareas = tareasProgresoPorMateria.get(libreta.materiaId) || [];
+    const parciales = parcialesProgresoPorMateria.get(libreta.materiaId) || [];
     for (const item of libreta.notas) {
-      const tarea = tareas.rows.find((fila) => coincidirNombreTarea(fila.nombre, item.nombre))
+      const tarea = tareas.find((fila) => coincidirNombreTarea(fila.nombre, item.nombre))
         || detectadas.find((fila) => fila.materiaId === libreta.materiaId && coincidirNombreTarea(fila.nombre, item.nombre));
-      const parcial = parciales.rows.find((fila) => coincidirNombreTarea(fila.nombre, item.nombre));
+      const parcial = parciales.find((fila) => coincidirNombreTarea(fila.nombre, item.nombre));
       if (tarea) {
         progresoAlumno.push({
           alumnoId,
