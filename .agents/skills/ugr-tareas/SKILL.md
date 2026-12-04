@@ -69,4 +69,6 @@ estudio): Next.js 16, React 19, libsql, tests con `node:test`.
   líneas.
 - Cambios mínimos y enfocados: no reescribir código vecino; no tocar lo que no
   pide la tarea.
-- Commitear solo si el usuario lo pide.
+- **NUNCA commitear ni hacer push**: dejar los cambios listos y verificados y
+  sugerir el mensaje del commit (imperativo, sujeto ≤50 chars, sin puntuación
+  final). El que commitea es siempre el usuario.
