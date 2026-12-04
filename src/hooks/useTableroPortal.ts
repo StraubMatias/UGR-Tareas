@@ -123,6 +123,7 @@ export function useTableroPortal() {
     setCronograma: datos.setCronograma,
     setEventosAcademicos: datos.setEventosAcademicos,
     setProgresoPlan: datos.setProgresoPlan,
+    setFinalesOcultosPorAlumno: datos.setFinalesOcultosPorAlumno,
     setAvisos: datos.setAvisos,
     setInvitacionesGrupo: datos.setInvitacionesGrupo,
     setInvitacionesGrupoEnviadas: datos.setInvitacionesGrupoEnviadas,

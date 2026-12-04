@@ -37,6 +37,8 @@ export interface PortalVistasCursadaProps {
   registrados: string[];
   inscripciones: { alumno: string; materiaId: string }[];
   invitacionesGrupoEnviadas: InvitacionGrupoEnviadaTablero[];
+  /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
+  finalesOcultosPorAlumno: Record<string, string[]>;
   materiasMisCursadas: Materia[];
   materiaRankingVisible: string;
   setMateriaRanking: Dispatch<SetStateAction<string>>;
@@ -107,6 +109,7 @@ export default function PortalVistasCursada({
   registrados,
   inscripciones,
   invitacionesGrupoEnviadas,
+  finalesOcultosPorAlumno,
   materiasMisCursadas,
   materiaRankingVisible,
   setMateriaRanking,
@@ -191,6 +194,7 @@ export default function PortalVistasCursada({
       handleGuardarNotaTareaOnBlur={acciones.handleGuardarNotaTareaOnBlur}
       recargarTablero={cargarBD}
       invitacionesGrupoEnviadas={invitacionesGrupoEnviadas}
+      finalesOcultosPorAlumno={finalesOcultosPorAlumno}
     />
   );
 

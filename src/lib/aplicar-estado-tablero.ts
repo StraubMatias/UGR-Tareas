@@ -26,6 +26,8 @@ export interface EstadoCompletoTablero {
     nota: number | null;
     actualizado_en: string;
   }[];
+  /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
+  finalesOcultosPorAlumno?: Record<string, string[]>;
   avisos?: AvisoCampusMoodle[];
   invitacionesGrupo?: InvitacionGrupoTablero[];
   invitacionesGrupoEnviadas?: InvitacionGrupoEnviadaTablero[];
@@ -44,6 +46,7 @@ export interface AplicarEstadoTableroCallbacks {
   setCronograma: Dispatch<SetStateAction<EventoCronograma[]>>;
   setEventosAcademicos: Dispatch<SetStateAction<EventoCalendarioAcademico[]>>;
   setProgresoPlan: Dispatch<SetStateAction<NonNullable<EstadoCompletoTablero['progresoPlan']>>>;
+  setFinalesOcultosPorAlumno: Dispatch<SetStateAction<Record<string, string[]>>>;
   setAvisos: Dispatch<SetStateAction<AvisoCampusMoodle[]>>;
   setInvitacionesGrupo: Dispatch<SetStateAction<InvitacionGrupoTablero[]>>;
   setInvitacionesGrupoEnviadas: Dispatch<SetStateAction<InvitacionGrupoEnviadaTablero[]>>;
@@ -78,6 +81,7 @@ export function aplicarEstadoTablero(
   cb.setCronograma(estado.cronograma || []);
   cb.setEventosAcademicos(estado.eventosAcademicos || []);
   cb.setProgresoPlan(estado.progresoPlan || []);
+  cb.setFinalesOcultosPorAlumno(estado.finalesOcultosPorAlumno || {});
   cb.setAvisos(estado.avisos || []);
   cb.setInvitacionesGrupo(estado.invitacionesGrupo || []);
   cb.setInvitacionesGrupoEnviadas(estado.invitacionesGrupoEnviadas || []);

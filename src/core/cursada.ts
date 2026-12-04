@@ -894,6 +894,20 @@ export const obtenerResumenTareasAlumno = (alumno: string, materias: Materia[]):
   };
 };
 
+/**
+ * Oculta de las materias las tareas (finales) por id: quien ya aprobó/promocionó
+ * la materia no rinde su final, así que esos ítems no se muestran ni se pueden
+ * marcar como hechos en su vista.
+ */
+export const ocultarFinalesPromocionados = (materias: Materia[], tareaIdsOcultas: Iterable<string>): Materia[] => {
+  const ocultas = new Set(tareaIdsOcultas);
+  if (ocultas.size === 0) return materias;
+  return materias.map((materia) => ({
+    ...materia,
+    tareas: (materia.tareas || []).filter((tarea) => !ocultas.has(tarea.id))
+  }));
+};
+
 export interface HistorialRegistro {
   id: string;
   materia: string;

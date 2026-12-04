@@ -19,6 +19,7 @@ export function useTableroEstadoDatos() {
   const [progresoPlan, setProgresoPlan] = useState<
     { alumno: string | null; materia_codigo: string; estado: string; nota: number | null; actualizado_en: string }[]
   >([]);
+  const [finalesOcultosPorAlumno, setFinalesOcultosPorAlumno] = useState<Record<string, string[]>>({});
   const [avisos, setAvisos] = useState<AvisoCampusMoodle[]>([]);
   const [invitacionesGrupo, setInvitacionesGrupo] = useState<InvitacionGrupoTablero[]>([]);
   const [invitacionesGrupoEnviadas, setInvitacionesGrupoEnviadas] = useState<InvitacionGrupoEnviadaTablero[]>([]);
@@ -53,6 +54,8 @@ export function useTableroEstadoDatos() {
     setEventosAcademicos,
     progresoPlan,
     setProgresoPlan,
+    finalesOcultosPorAlumno,
+    setFinalesOcultosPorAlumno,
     avisos,
     setAvisos,
     invitacionesGrupo,

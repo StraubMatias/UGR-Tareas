@@ -26,6 +26,7 @@ export function buildPortalVistasCursadaProps(vm: TableroPortalViewModel): Porta
     registrados: datos.registrados,
     inscripciones: datos.inscripciones,
     invitacionesGrupoEnviadas: datos.invitacionesGrupoEnviadas,
+    finalesOcultosPorAlumno: datos.finalesOcultosPorAlumno ?? {},
     materiasMisCursadas,
     materiaRankingVisible,
     setMateriaRanking: ui.setMateriaRanking,
