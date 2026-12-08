@@ -6,6 +6,8 @@ Presentación para la comisión y el portfolio. La especificación técnica est�
 
 UGR Virtual sigue siendo donde se entrega y donde la cátedra publica. Este tablero es donde se entiende el cuatrimestre: qué te falta, cuándo cursás, cuándo se toma el parcial, cómo venís para regularizar o promocionar, y qué te queda de la carrera.
 
+*Las capturas son de una cuenta de ejemplo, «Martin Gonzalez», con la cursada de la comisión.*
+
 ![Ingreso al tablero](docs/capturas/entrar.jpg)
 
 ## Para qué está
@@ -36,7 +38,7 @@ De un compañero se puede consultar el estado. La nota de otro no se escribe des
 
 ## El mes, en un calendario
 
-Clases, entregas y parciales van al mismo mes. En cada día de cursada ves el horario (de–a) y un **link sincrónico** al Zoom o al aula del campus; al abrir el día aparece el tema de la unidad y el resto del detalle. La campana avisa lo que vence, lo que se habilita mañana y los avisos de la cátedra que importan para la cursada (los parciales ya pasados no quedan como «rendís hoy»).
+Clases, entregas y parciales van al mismo mes, junto con el calendario académico institucional 2026 (inscripciones, turnos de examen, inicio y cierre de cuatrimestres y otros hitos). Los eventos institucionales son compartidos por todas las materias. En cada día de cursada ves el horario (de–a) y un **link sincrónico** al Zoom o al aula del campus; al abrir el día aparece el tema de la unidad y el resto del detalle. La campana avisa lo que vence, lo que se habilita mañana y los avisos de la cátedra que importan para la cursada (los parciales ya pasados no quedan como «rendís hoy»).
 
 ![Calendario del cuatrimestre con clases y entregas](docs/capturas/cronograma.jpg)
 
@@ -72,19 +74,23 @@ Si UGR acepta, la sync dice a qué materias del plan estás inscripto, guarda es
 
 A partir de ahí, cada sincronización vuelve a mirar el campus: fechas nuevas, parciales y notas que la cátedra haya publicado.
 
-**Actividad mínima:** cada semana tenés que sincronizar con UGR Virtual al menos una vez; si no, la cuenta se borra sola (junto con tus notas y progreso en el tablero). Solo mirar el tablero no alcanza. El admin no entra en esa regla. Así el tablero refleja campus al día.
+Iniciá sesión al menos una vez cada 30 días para conservar tu cuenta y progreso. La sincronización con UGR Virtual es independiente; usá **Sincronizar** cuando quieras actualizar los datos del campus.
 
 ## Constancias, sin entrar a Guaraní
 
 El botón **📜 Solicitudes** te ahorra el paseo por Guaraní.
 
-![Menú de solicitudes de constancias](docs/capturas/solicitudes-menu.jpg)
+Abierto el modal, arriba están **las constancias que ya tenés y siguen vigentes**: cuándo la pediste, a quién la presentaste, hasta qué día sirve, y dos botones — **📄 PDF** para bajar el comprobante y **➕ Solicitar** para pedir otra del mismo tipo sin volver atrás. Las vencidas no se listan: te avisa cuántas tenés y que hay que pedirlas de nuevo.
 
-Primero te muestra **las constancias que ya tenés y siguen vigentes**, con la fecha de vencimiento y un botón para bajar el PDF. Si la necesitás para otro motivo (un trabajo, un colectivo), el botón **➕ Solicitar** te deja pedir otra del mismo tipo sin volver atrás.
+![Constancias vigentes del alumno, con vencimiento, PDF y botón de solicitar](docs/capturas/solicitudes-vigentes.jpg)
 
-![Formulario de solicitud de constancia](docs/capturas/solicitudes-formulario.jpg)
+Debajo, el menú con las cinco opciones para pedir una constancia nueva. El examen parcial se completa en el formulario de la cátedra (el certificado llega por mail); las otras cuatro se registran acá mismo, en Guaraní.
 
-Las cinco opciones disponibles:
+![Menú con las cinco opciones de constancia](docs/capturas/solicitudes-menu.jpg)
+
+La constancia de examen final es la única que pide detalle: año, turno, materia y mesa.
+
+![Formulario de constancia de examen final con el filtro de mesa](docs/capturas/solicitudes-examen-final.jpg)
 
 | Constancia | Dónde se pide |
 | --- | --- |

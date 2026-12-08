@@ -1,6 +1,7 @@
 import {
   etiquetaMateria,
   obtenerIconoMateria,
+  type EventoCalendarioAcademico,
   type EventoCronograma,
   type Horario,
   type Materia,
@@ -15,12 +16,14 @@ import {
   semanasCalendarioDelMes
 } from '../lib/calendario-celda';
 import { mostrarEtiquetaTipoCronograma, tituloDestacadoCronograma } from '../lib/cronograma-vista';
+import { esParcialRecuperatorio } from '../lib/recuperatorios-calendario';
 
 interface EventosDia {
   parciales: Parcial[];
   tareas: { tarea: Tarea; materia: Materia }[];
   horarios: Horario[];
   cronograma: EventoCronograma[];
+  eventosAcademicos: EventoCalendarioAcademico[];
   enlacesClasePorMateria?: Map<string, string>;
   tituloClaseEnCursadaPorMateria?: Map<string, string>;
   detallesClaseEnCursadaPorMateria?: Map<string, string>;
@@ -34,6 +37,7 @@ interface Props {
   parciales: Parcial[];
   tareasCalendario: { tarea: Tarea; materia: Materia }[];
   cronograma: EventoCronograma[];
+  eventosAcademicos: EventoCalendarioAcademico[];
   materias: Materia[];
   diasCalendario: (Date | null)[];
   claveHoyCalendario: string;
@@ -84,6 +88,13 @@ function BotonLinkSincronico({ url, compact = false }: { url: string; compact?: 
   );
 }
 
+function formatearFechaAcademica(fecha: string) {
+  return new Date(`${fecha}T00:00:00`).toLocaleDateString('es-AR', {
+    day: 'numeric',
+    month: 'long'
+  });
+}
+
 function ChipCursadaCalendario({
   nombreCompleto,
   rango,
@@ -120,6 +131,7 @@ export default function VistaHorarios({
   parciales,
   tareasCalendario,
   cronograma,
+  eventosAcademicos,
   materias,
   diasCalendario,
   claveHoyCalendario,
@@ -168,7 +180,7 @@ export default function VistaHorarios({
             </button>
           </div>
         </div>
-        {horarios.length === 0 && parciales.length === 0 && tareasCalendario.length === 0 && cronograma.length === 0 ? (
+        {horarios.length === 0 && parciales.length === 0 && tareasCalendario.length === 0 && cronograma.length === 0 && eventosAcademicos.length === 0 ? (
           <div className="bg-[#161c26] border border-slate-800 p-12 rounded-2xl text-center text-slate-400 text-sm">
             Todavía no hay eventos ni horarios cargados.
           </div>
@@ -201,7 +213,7 @@ export default function VistaHorarios({
                 const nombreMateriaId = (materiaId: string) => materias.find((m) => m.id === materiaId)?.nombre || 'Materia';
                 const horariosCelda = horariosParaCeldaCalendario(eventos.horarios, nombreMateriaId);
                 const cronogramaCelda = eventos.cronograma.filter((evento) => cronogramaVisibleEnCelda(evento, horariosCelda));
-                const cantidadEventos = horariosCelda.length + eventos.parciales.length + eventos.tareas.length + cronogramaCelda.length;
+                const cantidadEventos = horariosCelda.length + eventos.parciales.length + eventos.tareas.length + cronogramaCelda.length + eventos.eventosAcademicos.length;
                 const esFinde = esFinDeSemanaCalendario(fecha);
 
                 return (
@@ -267,10 +279,10 @@ export default function VistaHorarios({
                       })}
                       {eventos.parciales.map((parcial) => {
                         const materia = materias.find((item) => item.id === parcial.materia_id);
-                        const esRecup = /\brecuperatorio\b/i.test(parcial.nombre);
+                        const esRecup = esParcialRecuperatorio(parcial);
                         const etiqueta = esRecup ? 'Recup.' : 'Parcial';
                         return (
-                          <div key={parcial.id} className="calendar-event calendar-exam" title={`${parcial.nombre} · ${materia?.nombre || 'Materia'}`}>
+                          <div key={parcial.id} className={`calendar-event ${esRecup ? 'calendar-recovery' : 'calendar-exam'}`} title={`${parcial.nombre} · ${materia?.nombre || 'Materia'}`}>
                             <span className="font-bold">{etiqueta}</span>{' '}
                             <span className="block text-center">{esRecup ? parcial.nombre : nombreMateriaEnCalendario(materia?.nombre || 'Materia')}</span>
                             {!esRecup && parcial.detalles && <span className="block text-center opacity-75">{parcial.detalles}</span>}
@@ -282,12 +294,22 @@ export default function VistaHorarios({
                           <span className="font-bold">Entrega</span> {tarea.nombre}
                         </div>
                       ))}
+                      {eventos.eventosAcademicos.map((evento) => (
+                        <div
+                          key={evento.id}
+                          className="calendar-event calendar-academic"
+                          title={`${evento.titulo} · ${formatearFechaAcademica(evento.fecha_desde)} al ${formatearFechaAcademica(evento.fecha_hasta)}`}
+                        >
+                          <span className="font-bold">UGR</span> {evento.titulo}
+                        </div>
+                      ))}
                       {cronogramaCelda.map((evento) => {
                         const materia = materias.find((item) => item.id === evento.materia_id);
                         const esAsincronico = evento.modalidad === 'asincrónico';
                         const esSinClases = esEventoDeSinClases(evento);
                         const esFinal = evento.tipo === 'examen_final';
-                        const esParcial = evento.tipo === 'examen';
+                        const esRecuperatorio = evento.tipo === 'examen' && /\brecuperatorio\b/i.test(evento.titulo);
+                        const esParcial = evento.tipo === 'examen' && !esRecuperatorio;
                         const esEntrega = evento.tipo === 'entrega';
                         const esExposicion = evento.tipo === 'exposición';
                         const esConsulta = evento.tipo === 'consulta';
@@ -303,7 +325,9 @@ export default function VistaHorarios({
                                   : 'Asincrónica'
                             : esFinal
                               ? 'Mesa / final'
-                              : esParcial
+                              : esRecuperatorio
+                                ? 'Recuperatorio'
+                                : esParcial
                                 ? 'Parcial'
                               : esEntrega
                                 ? 'Entrega'
@@ -317,7 +341,7 @@ export default function VistaHorarios({
                         return (
                           <div
                             key={evento.id}
-                            className={`calendar-event ${esSinClases ? 'calendar-off' : esAsincronico ? 'calendar-async' : (esParcial || esFinal) ? 'calendar-exam' : esEntrega ? 'calendar-task' : 'calendar-academic'}`}
+                            className={`calendar-event ${esSinClases ? 'calendar-off' : esAsincronico ? 'calendar-async' : (esParcial || esFinal) ? 'calendar-exam' : esRecuperatorio ? 'calendar-recovery' : esEntrega ? 'calendar-task' : 'calendar-academic'}`}
                             title={`${tituloChip} · ${materia?.nombre || 'Materia'}`}
                           >
                             {mostrarEtiquetaChip && <span className="font-bold">{etiqueta}</span>}
@@ -384,10 +408,21 @@ export default function VistaHorarios({
                 </button>
               </div>
 
-              {eventos.horarios.length === 0 && eventos.parciales.length === 0 && eventos.tareas.length === 0 && eventos.cronograma.length === 0 ? (
+              {eventos.horarios.length === 0 && eventos.parciales.length === 0 && eventos.tareas.length === 0 && eventos.cronograma.length === 0 && eventos.eventosAcademicos.length === 0 ? (
                 <p className="py-8 text-center text-sm font-semibold text-slate-400">No hay clases este día.</p>
               ) : (
                 <div className="mt-5 space-y-3">
+                  {eventos.eventosAcademicos.map((evento) => (
+                    <div key={evento.id} className="calendar-modal-event calendar-academic">
+                      <p className="text-sm font-extrabold">{evento.titulo}</p>
+                      <p className="mt-1 text-sm opacity-85">
+                        {evento.fecha_desde === evento.fecha_hasta
+                          ? `Fecha: ${formatearFechaAcademica(evento.fecha_desde)}`
+                          : `Período: ${formatearFechaAcademica(evento.fecha_desde)} al ${formatearFechaAcademica(evento.fecha_hasta)}`}
+                      </p>
+                      {evento.detalles && <p className="mt-2 text-sm opacity-85">{evento.detalles}</p>}
+                    </div>
+                  ))}
                   {(() => {
                     const eventosSinClases = eventos.cronograma.filter(esEventoDeSinClases);
                     const hayActividades = eventos.horarios.length > 0
@@ -444,9 +479,9 @@ export default function VistaHorarios({
                       );
                     }
                     for (const parcial of eventos.parciales) {
-                      const esRecupModal = /\brecuperatorio\b/i.test(parcial.nombre);
+                      const esRecupModal = esParcialRecuperatorio(parcial);
                       grupoDe(parcial.materia_id, '80').bloques.push(
-                        <div key={`modal-${parcial.id}`} className="calendar-modal-event calendar-exam">
+                        <div key={`modal-${parcial.id}`} className={`calendar-modal-event ${esRecupModal ? 'calendar-recovery' : 'calendar-exam'}`}>
                           <p className="text-sm font-extrabold">{esRecupModal ? parcial.nombre : `Parcial · ${parcial.nombre}`}</p>
                           {parcial.detalles && <p className="mt-2 text-sm opacity-85">{parcial.detalles}</p>}
                         </div>
@@ -464,7 +499,8 @@ export default function VistaHorarios({
                       const esAsincronico = evento.modalidad === 'asincrónico';
                       const esSinClases = esEventoDeSinClases(evento);
                       const esFinal = evento.tipo === 'examen_final';
-                      const esParcial = evento.tipo === 'examen';
+                      const esRecuperatorio = evento.tipo === 'examen' && /\brecuperatorio\b/i.test(evento.titulo);
+                      const esParcial = evento.tipo === 'examen' && !esRecuperatorio;
                       const esEntrega = evento.tipo === 'entrega';
                       const esExposicion = evento.tipo === 'exposición';
                       const esConsulta = evento.tipo === 'consulta';
@@ -480,7 +516,9 @@ export default function VistaHorarios({
                                 : 'Clase asincrónica'
                           : esFinal
                             ? 'Mesa / final'
-                            : esParcial
+                            : esRecuperatorio
+                              ? 'Recuperatorio'
+                              : esParcial
                               ? 'Parcial'
                             : esEntrega
                               ? 'Entrega'
@@ -492,7 +530,7 @@ export default function VistaHorarios({
                       const tituloVisible = tituloDestacadoCronograma(evento);
                       const mostrarEtiqueta = mostrarEtiquetaTipoCronograma(evento);
                       grupoDe(evento.materia_id, esSinClases ? '00' : '70').bloques.push(
-                        <div key={`modal-${evento.id}`} className={`calendar-modal-event ${esSinClases ? 'calendar-off' : esAsincronico ? 'calendar-async' : (esParcial || esFinal) ? 'calendar-exam' : esEntrega ? 'calendar-task' : 'calendar-academic'}`}>
+                        <div key={`modal-${evento.id}`} className={`calendar-modal-event ${esSinClases ? 'calendar-off' : esAsincronico ? 'calendar-async' : (esParcial || esFinal) ? 'calendar-exam' : esRecuperatorio ? 'calendar-recovery' : esEntrega ? 'calendar-task' : 'calendar-academic'}`}>
                           {mostrarEtiqueta && <p className="text-sm font-extrabold">{etiqueta}</p>}
                           {!esSinClases && tituloVisible && (
                             <p className={`text-sm ${mostrarEtiqueta ? 'mt-1 opacity-85' : 'font-extrabold'}`}>{tituloVisible}</p>

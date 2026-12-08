@@ -111,6 +111,7 @@ export function useTableroPortal() {
     setRolUsuario: acceso.setRolUsuario,
     setOrigenCuenta: acceso.setOrigenCuenta,
     setUgrUsuarioCuenta: acceso.setUgrUsuarioCuenta,
+    setSincronizadoEn: acceso.setSincronizadoEn,
     setPeriodos: datos.setPeriodos,
     setMaterias: datos.setMaterias,
     setAlumnos: datos.setAlumnos,
@@ -120,7 +121,9 @@ export function useTableroPortal() {
     setNotas: datos.setNotas,
     setHorarios: datos.setHorarios,
     setCronograma: datos.setCronograma,
+    setEventosAcademicos: datos.setEventosAcademicos,
     setProgresoPlan: datos.setProgresoPlan,
+    setFinalesOcultosPorAlumno: datos.setFinalesOcultosPorAlumno,
     setAvisos: datos.setAvisos,
     setInvitacionesGrupo: datos.setInvitacionesGrupo,
     setInvitacionesGrupoEnviadas: datos.setInvitacionesGrupoEnviadas,
@@ -141,13 +144,15 @@ export function useTableroPortal() {
       || admin.hayModalAbierto
       || ui.syncPickerAbierto
       || ui.syncCuentaFuente !== null
+      || ui.driveAbierto
     );
   }, [
     pausarRefrescoRef,
     acceso.modalPasswordOpen,
     admin.hayModalAbierto,
     ui.syncPickerAbierto,
-    ui.syncCuentaFuente
+    ui.syncCuentaFuente,
+    ui.driveAbierto
   ]);
 
   const portalAcceso = usePortalAcceso({
@@ -272,6 +277,7 @@ export function useTableroPortal() {
       parciales: datos.parciales,
       horarios: datos.horarios,
       cronograma: datos.cronograma,
+      eventosAcademicos: datos.eventosAcademicos,
       inscripciones: datos.inscripciones,
       notas: datos.notas,
       alumnos: datos.alumnos,
@@ -290,6 +296,7 @@ export function useTableroPortal() {
       datos.parciales,
       datos.horarios,
       datos.cronograma,
+      datos.eventosAcademicos,
       datos.inscripciones,
       datos.notas,
       datos.alumnos,

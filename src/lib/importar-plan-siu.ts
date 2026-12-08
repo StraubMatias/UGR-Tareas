@@ -6,7 +6,7 @@ const CODIGOS_PLAN = new Set(PLAN_DE_ESTUDIO.map((materia) => materia.codigo));
 export interface NotaPlanSiu {
   codigo: string;
   nombre: string;
-  nota: string;
+  nota: string | null;
   estado: string;
 }
 
@@ -78,10 +78,13 @@ export async function importarPlanSiuDesdeCliente(
   }
 
   const partesMensaje = [];
-  if (cargadas.length > 0) partesMensaje.push(`Se importaron ${cargadas.length} nota(s) del plan de estudio.`);
-  if (yaTenias.length > 0) partesMensaje.push(`${yaTenias.length} materia(s) ya tenían la misma nota cargada.`);
+  const aprobadasCargadas = cargadas.filter((item) => ['aprobada', 'promocionada'].includes(item.estado)).length;
+  const cursandoCargadas = cargadas.length - aprobadasCargadas;
+  if (aprobadasCargadas > 0) partesMensaje.push(`Se importaron ${aprobadasCargadas} nota(s) aprobada(s) del plan de estudio.`);
+  if (cursandoCargadas > 0) partesMensaje.push(`Se marcaron ${cursandoCargadas} materia(s) como cursando según SIU.`);
+  if (yaTenias.length > 0) partesMensaje.push(`${yaTenias.length} materia(s) ya tenían ese estado cargado.`);
   if (cargadas.length === 0 && yaTenias.length === 0) {
-    partesMensaje.push('No hay notas nuevas para importar (solo materias en curso o sin nota final).');
+    partesMensaje.push('No hay novedades en el plan de estudio (solo materias en curso o sin nota final).');
   }
 
   return {

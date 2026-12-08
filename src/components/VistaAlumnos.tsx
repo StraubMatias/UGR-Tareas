@@ -26,6 +26,8 @@ interface Props {
   handleGuardarNotaTareaOnBlur: (tareaId: string, alumno: string) => void;
   recargarTablero?: (mostrarCarga?: boolean) => void | Promise<unknown>;
   invitacionesGrupoEnviadas?: InvitacionGrupoEnviadaTablero[];
+  /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
+  finalesOcultosPorAlumno?: Record<string, string[]>;
 }
 
 export default function VistaAlumnos({

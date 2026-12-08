@@ -110,6 +110,16 @@ export interface EventoCronograma {
   origen: string;
 }
 
+export interface EventoCalendarioAcademico {
+  id: string;
+  anio: number;
+  fecha_desde: string;
+  fecha_hasta: string;
+  tipo: string;
+  titulo: string;
+  detalles: string;
+}
+
 export interface HistorialRegistro {
   id: string;
   materia: string;
@@ -163,6 +173,24 @@ export const faseEntregaDesdeHitos = (
     requiereEntrega
   };
 };
+
+export function defensaOralPendienteDesdeHitos(hitos: EntregaHitoTarea[] | undefined): boolean {
+  if (!hitos?.length) return false;
+  const hayEntregaPendiente = hitos.some((hito) => (
+    hito.esActiva
+    && (hito.pendiente || /reabiert|reopened|sin calificar/i.test(hito.estado || ''))
+  ));
+  if (hayEntregaPendiente) return false;
+
+  const ultimaCalificada = [...hitos]
+    .filter((hito) => !hito.esActiva && hito.nota != null && hito.nota !== '')
+    .sort((a, b) => (b.indiceEntrega ?? b.numero) - (a.indiceEntrega ?? a.numero))[0];
+  const comentario = String(ultimaCalificada?.comentarioProf || '');
+  const normalizado = comentario.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const indicaInstanciaOral = /\b(defensa|exposicion|presentacion(?: oral)?(?: en clase)?)\b/i.test(normalizado);
+  const indicaPendiente = /\b(resta|faltan?|queda(?:n)? por|pendiente|debe(?:n)? realizar)\b/i.test(normalizado);
+  return Boolean(ultimaCalificada && indicaInstanciaOral && indicaPendiente);
+}
 
 export const faseEntregaCampus = (
   tarea: Tarea,
@@ -864,6 +892,43 @@ export const obtenerResumenTareasAlumno = (alumno: string, materias: Materia[]):
     total: todasTareas.length,
     totalGrupales: grupales.length
   };
+};
+
+/**
+ * Oculta de las materias las tareas (finales) por id: quien ya aprobó/promocionó
+ * la materia no rinde su final, así que esos ítems no se muestran ni se pueden
+ * marcar como hechos en su vista.
+ */
+export const ocultarFinalesPromocionados = (materias: Materia[], tareaIdsOcultas: Iterable<string>): Materia[] => {
+  const ocultas = new Set(tareaIdsOcultas);
+  if (ocultas.size === 0) return materias;
+  return materias.map((materia) => ({
+    ...materia,
+    tareas: (materia.tareas || []).filter((tarea) => !ocultas.has(tarea.id))
+  }));
+};
+
+/** Normaliza nombres de materia: sin códigos entre paréntesis, minúsculas, sin acentos. */
+export const normalizarNombreMateria = (nombre: string): string =>
+  String(nombre)
+    .replace(/\([^)]*\)/g, ' ')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/[\s]+/g, ' ')
+    .trim();
+
+/**
+ * Detecta tareas que son exámenes finales (mesas de examen), con la misma regla
+ * que el sync UGR. Quien ya aprobó/promocionó la materia no los vuelve a ver.
+ */
+export const pareceFinalExamen = (nombre: string): boolean => {
+  const n = normalizarNombreMateria(nombre);
+  if (!n) return false;
+  if (/\bparcial(ito|es)?\b/.test(n)) return false;
+  if (/\b(llamado|turno)\b/.test(n)) return true;
+  if (/\bmesas?\s+de\s+examen\b/.test(n)) return true;
+  return /\bexamen\s+(final|regular)\b/.test(n);
 };
 
 export interface HistorialRegistro {

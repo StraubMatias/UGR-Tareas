@@ -1,71 +1,46 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# ══════════════════════════ UGR-Tareas ══════════════════════════
+# Solo sube a Git lo esencial para el proyecto / para mostrarlo en GitHub.
+# Todo lo local, generado o secreto queda ignorado.
 
-# dependencies
-/node_modules
-/.pnp
-.pnp.*
-.yarn/*
-!.yarn/patches
-!.yarn/plugins
-!.yarn/releases
-!.yarn/versions
+# ── Dependencias ──────────────────────────────────────────────
+node_modules/
 
-# testing
-/coverage
-
-# next.js
+# ── Builds y artefactos generados ─────────────────────────────
 /.next/
 /out/
+/build/
+/dist/
+*.tsbuildinfo
+next-env.d.ts
 
-# production
-/build
-
-# misc
-.DS_Store
+# ── Entorno y secretos (NUNCA subir) ──────────────────────────
+# .env y derivados contienen credenciales; .env.example es la plantilla.
+.env
+.env.*
+!.env.example
 *.pem
 
-# debug
+# ── Datos locales (sesiones UGR/SIU y logs del sync) ──────────
+/data/
+siu_log*
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
-*.log
-siu_log.txt*
 
-# restos de comandos mal pegados en la raíz
-/DONE
-/re
-/tatus --short
-
-# env files (can opt-in for committing if needed)
-.env*
-!.env.example
-
-# vercel
-.vercel
-
-# typescript
-*.tsbuildinfo
-next-env.d.ts
-
-# restos de builds y copias locales
-build_errors*.txt
-*.bak
+# ── Editor y herramientas locales (cada quien usa la suya) ───
 .vscode/
-AGENTS.md
-CLAUDE.md
-**/.claude/
+.idea/
+/settings.json
 .aider*
+.claude/
+CLAUDE.md
 
-# datos locales generados (sesión UGR, etc.)
-/data/
+# ── Notas locales del agente (no es del proyecto) ────────────
+APRENDIZAJES.md
 
-# cajón de sastre: cosas de herramientas que no son del proyecto
-# (aider, vscode, claude, etc.) — no se versionan ni se comparten
-/varios/
-
-# cronogramas de materias organizados por año y cuatrimestre (solo local)
-/cronogramas/
-
-# Contexto largo para agentes (local, no subir)
-CONTEXTO-PROYECTO.md
+# ── Varios / SO ───────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.bak

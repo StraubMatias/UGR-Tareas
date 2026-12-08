@@ -58,8 +58,13 @@ Correr los tests del módulo:
 node --test ugr-sync/test
 ```
 
-## Qué hace el sync, con detalle
+## Optimizaciones de rendimiento (2026)
 
+- **Concurrencia adaptativa**: `conPool` usa mínimo **8** hilos y escala con los cores disponibles (antes fijo en 4). Mejora el throughput de scraping HTTP sin sobrecargar Moodle.
+- **Queries batch en DB**: operaciones como `insertarHorariosDetectados`, `describirActualizacionFechas`, `insertarParcialesSiFaltan`, `aplicarProgresoCampus`, `insertarEventosCronograma` ahora usan cláusulas `IN (...)` para reducir decenas de roundtrips a 1–3 queries por operación.
+- **Tests**: suite completa pasa (207 tests en `ugr-sync/test`).
+
+## Qué hace el sync, con detalle
 1. **Mapea cursos → materias**: lista los cursos del campus (`/course/index.php`),
    recupera el nombre completo si Moodle lo sirve truncado y los empareja con las
    materias locales por nombre literal (ignora el prefijo de versión, p. ej.
