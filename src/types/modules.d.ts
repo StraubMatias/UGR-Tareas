@@ -56,7 +56,7 @@ declare module '../../ugr-sync/lib/sync-core.mjs' {
     nombresPorId: Map<string, string>;
     nombresNuevos: Set<string>;
   }>;
-  export function detectarTareasNuevas(opciones: { db: unknown; cliente: unknown; cursos?: unknown[]; periodoId?: string; alumnoId?: string; mapeos?: MapeoCurso[] }): Promise<ResultadoTareasNuevas>;
+  export function detectarTareasNuevas(opciones: { db: unknown; cliente: unknown; cursos?: unknown[]; periodoId?: string; alumnoId?: string; alumnoNombre?: string; mapeos?: MapeoCurso[] }): Promise<ResultadoTareasNuevas>;
   export function insertarTareasDetectadas(opciones: { db: unknown; detectadas: unknown[] }): Promise<number>;
   export function insertarParcialesSiFaltan(opciones: { db: unknown; detectadas: unknown[] }): Promise<{ insertadas: number; omitidas: unknown[] }>;
   export function actualizarUrlsTareas(opciones: { db: unknown; urlsActualizar: unknown }): Promise<number>;

@@ -6,7 +6,9 @@ import {
   extraerEventosCalendario,
   horarioDeclaradoEnTitulo,
   modalidadEventoDesdeTitulo,
-  nombreActividadDeEvento
+  nombreActividadDeEvento,
+  timestampsDeMesesDelPeriodo,
+  timestampsMesesActivosDelPeriodo
 } from '../lib/calendario.mjs';
 
 const HTML = `
@@ -163,4 +165,44 @@ test('modalidadEventoDesdeTitulo detecta asincrónico en el título del campus',
     materiaId: 'm1'
   });
   assert.equal(cronograma[0]?.modalidad, 'asincrónico');
+});
+
+// 2026-12-01 15:00 en Argentina = 2026-12-01T18:00Z.
+const AHORA_DIC_2026 = Date.UTC(2026, 11, 1, 18);
+
+test('timestampsMesesActivosDelPeriodo descarta los meses que ya pasaron', () => {
+  // En diciembre de 2026 no queda ningún mes del 2.º cuatrimestre de 2026.
+  assert.deepEqual(timestampsMesesActivosDelPeriodo(2026, 2, AHORA_DIC_2026), []);
+  // El 1.º cuatrimestre de 2026 también quedó atrás.
+  assert.deepEqual(timestampsMesesActivosDelPeriodo(2026, 1, AHORA_DIC_2026), []);
+  // Un cuatrimestre de años futuros se mantiene completo.
+  assert.equal(timestampsMesesActivosDelPeriodo(2027, 1, AHORA_DIC_2026).length, 5);
+});
+
+test('timestampsMesesActivosDelPeriodo conserva el mes en curso y los siguientes', () => {
+  // 2026-08-15 15:00 en Argentina = 2026-08-15T18:00Z: quedan agosto a noviembre.
+  const ahora = Date.UTC(2026, 7, 15, 18);
+  assert.deepEqual(timestampsMesesActivosDelPeriodo(2026, 2, ahora), [
+    Math.floor(Date.UTC(2026, 7, 1) / 1000),
+    Math.floor(Date.UTC(2026, 8, 1) / 1000),
+    Math.floor(Date.UTC(2026, 9, 1) / 1000),
+    Math.floor(Date.UTC(2026, 10, 1) / 1000)
+  ]);
+  // Un mes con el corte justo en su primer día se conserva.
+  const primeroDeNoviembre = Date.UTC(2026, 10, 1, 0);
+  assert.deepEqual(timestampsMesesActivosDelPeriodo(2026, 2, primeroDeNoviembre), [
+    Math.floor(Date.UTC(2026, 10, 1) / 1000)
+  ]);
+});
+
+test('timestampsMesesActivosDelPeriodo coincide con el periodo completo a principios de año', () => {
+  // Enero 2027: el cuatrimestre 1 de 2027 (febrero a junio) está entero por venir.
+  const enero2027 = Date.UTC(2027, 0, 15, 18);
+  assert.deepEqual(timestampsMesesActivosDelPeriodo(2027, 1, enero2027), [
+    Math.floor(Date.UTC(2027, 1, 1) / 1000),
+    Math.floor(Date.UTC(2027, 2, 1) / 1000),
+    Math.floor(Date.UTC(2027, 3, 1) / 1000),
+    Math.floor(Date.UTC(2027, 4, 1) / 1000),
+    Math.floor(Date.UTC(2027, 5, 1) / 1000)
+  ]);
 });
