@@ -12,6 +12,11 @@ Priorizá claridad, legibilidad, seguridad y cambios acotados.
 - Validá entradas y manejá errores de forma explícita.
 - Jamás commitees ni hagas push: dejá los cambios verificados y pasale al
   usuario el mensaje sugerido; el que commitea es siempre el usuario.
+- Identidad git: commitear SIEMPRE con la identidad configurada
+  (user.name `Matias Straub`, user.email `straubmatias14@gmail.com`); nunca
+  usar `--author`, `-c user.name=...` ni ninguna otra autoría, para que
+  todos los commits (del usuario y de herramientas/agentes) aparezcan
+  unificados en la cuenta de GitHub.
 - No hay límite de tiempo ni de tokens: el usuario rota entre varios
   proveedores/modelos, así que no tengas prisa. Trabajá a fondo, verificá
   bien cada paso y preferí la solución correcta y meditada antes que la
