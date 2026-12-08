@@ -31,3 +31,5 @@ Priorizá claridad, legibilidad, seguridad y cambios acotados.
   comandos exactos (typecheck, tests, sync UGR/SIU), trampas del entorno
   (PowerShell, libsql local, identifiers) y mapa de la lógica de negocio.
   Cargarlo cuando se trabaje en este repo o se corran sus comandos.
+- Si existe `APRENDIZAJES.md` en la raíz (local, no va a git): leerlo al
+  empezar. Contiene lecciones acumuladas del agente sobre este proyecto.
