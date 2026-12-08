@@ -95,6 +95,21 @@ export function timestampsDeMesesDelPeriodo(anio, cuatrimestre) {
   return meses.map((mes) => Math.floor(Date.UTC(Number(anio) || new Date().getFullYear(), mes, 1) / 1000));
 }
 
+// Los meses del periodo que todavía tienen actividad: el calendario de Moodle
+// de un mes pasado es inmutable, así que no se vuelve a pedir. El corte se
+// calcula en hora de Argentina: UTC-3 fijo, sin cambio horario. (A diferencia
+// de `timestampsDeMesesDelPeriodo`, el mapeo de mes a timestamp corrige el
+// índice que usaba `Date.UTC`: los meses del periodo van de 1 a 12.)
+export function timestampsMesesActivosDelPeriodo(anio, cuatrimestre, ahoraMs = Date.now()) {
+  const anioNum = Number(anio) || new Date().getFullYear();
+  const ahora = new Date(Number(ahoraMs) + 3 * 60 * 60 * 1000);
+  const anioActual = ahora.getUTCFullYear();
+  const mesActual = ahora.getUTCMonth() + 1; // 1-based, igual que el periodo
+  const meses = Number(cuatrimestre) === 2 ? [7, 8, 9, 10, 11] : [2, 3, 4, 5, 6];
+  const activos = meses.filter((mes) => anioNum > anioActual || (anioNum === anioActual && mes >= mesActual));
+  return activos.map((mes) => Math.floor(Date.UTC(anioNum, mes - 1, 1) / 1000));
+}
+
 // «Vencimiento de X», «Se cierra X» y «X pendiente» son la fecha de una
 // actividad, no una clase nueva. «Clase sincrónica…» sí es un evento propio.
 export function esRecordatorioDeActividad(titulo) {

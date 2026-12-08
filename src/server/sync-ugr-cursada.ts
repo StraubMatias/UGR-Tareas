@@ -349,7 +349,7 @@ export async function sincronizarLoteMateriasDelAlumno({
   }
   const { nombresPorId } = await nombresMateriasInscriptas(alumnoId, periodoId);
 
-  const tareas = await detectarTareasNuevas({ db, cliente, cursos, periodoId, alumnoId, mapeos: mapeosLote });
+  const tareas = await detectarTareasNuevas({ db, cliente, cursos, periodoId, alumnoId, alumnoNombre, mapeos: mapeosLote });
   const detectadas = (tareas.detectadas || []) as ItemTareaCampus[];
   const propias = detectadas.filter((item) => item.materiaId && materiaIds.includes(item.materiaId));
   // Batch fetch existing tasks

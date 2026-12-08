@@ -64,7 +64,7 @@ export {
   insertarEventosCronograma
 };
 
-import { ajustarClasesAlHorario, clasificarEventosCalendario, extraerEventosCalendario, timestampsDeMesesDelPeriodo } from './calendario.mjs';
+import { ajustarClasesAlHorario, clasificarEventosCalendario, extraerEventosCalendario, timestampsMesesActivosDelPeriodo } from './calendario.mjs';
 import { sincronizarEnlacesZoomHorarios, textoPareceColumnasFusionadas } from './cronograma-oficial.mjs';
 
 export { sincronizarEnlacesZoomHorarios };
@@ -475,7 +475,7 @@ export async function sincronizarHitosAssignEnMaterias({
 
 // Recorre los cursos del campus, los mapea contra las materias locales y
 // devuelve las tareas nuevas que todavía no existen en la base.
-export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, periodoId, alumnoId, mapeos: mapeosDados } = {}) {
+export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, periodoId, alumnoId, alumnoNombre, mapeos: mapeosDados } = {}) {
   // 1) Materias locales (destino). Un período acota el match a esa cursada.
   const resMaterias = periodoId
     ? await db.execute({ sql: 'SELECT id, nombre FROM materias WHERE periodo_id = ? ORDER BY nombre', args: [periodoId] })
@@ -769,7 +769,7 @@ export async function detectarTareasNuevas({ db, cliente, cursos: cursosDados, p
 
   const calendario = await completarDesdeCalendario({ cliente, db, mapeos, detectadas: separado.tareas, periodoId });
   const progreso = alumnoId
-    ? await leerProgresoCampus({ cliente, db, mapeos, detectadas: [...separado.tareas, ...separado.parciales], alumnoId })
+    ? await leerProgresoCampus({ cliente, db, mapeos, detectadas: [...separado.tareas, ...separado.parciales], alumnoId, alumnoNombre })
     : { progresoAlumno: [] };
   progreso.progresoAlumno = priorizarNotaDeUltimoIntento(progreso.progresoAlumno, notasIntento);
 
@@ -1009,7 +1009,8 @@ async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, perio
     try {
       const proximos = await cliente.pedir(UGR_RUTAS.calendarioCurso(curso.id));
       const eventos = extraerEventosCalendario(proximos.html);
-      const meses = await conPool(timestampsDeMesesDelPeriodo(anio, cuatrimestre), 4, async (time) => {
+      // Solo los meses vigentes: los pasados son inmutables en el campus.
+      const meses = await conPool(timestampsMesesActivosDelPeriodo(anio, cuatrimestre), 4, async (time) => {
         const pagina = await cliente.pedir(UGR_RUTAS.calendarioMes(curso.id, time));
         return extraerEventosCalendario(pagina.html);
       });
@@ -1106,11 +1107,71 @@ async function completarDesdeCalendario({ cliente, db, mapeos, detectadas, perio
   };
 }
 
-async function leerProgresoCampus({ cliente, db, mapeos, detectadas, alumnoId }) {
+// Las materias de la cursada del alumno que todavía pueden tener una nota
+// sin cargar en la base: tareas con nota sin nota registrada, parciales sin
+// nota registrada o tareas detectadas en esta pasada (su nota puede no
+// estar aún en la base). Devuelve null si no se pudo determinar (base vieja):
+// en ese caso se mide toda la cursada, como antes.
+async function materiasConPendientesDeNota({ db, mapeos, detectadas, alumnoId, alumnoNombre }) {
+  const idsMateria = [...new Set(mapeos.map((m) => m.coincidencia.materia.id).filter(Boolean))];
+  if (idsMateria.length === 0) return new Set();
+  const nombres = new Set([String(alumnoNombre || '').trim()].filter(Boolean));
+  if (alumnoId) {
+    try {
+      const fila = await db.execute({ sql: 'SELECT nombre FROM alumnos WHERE id = ?', args: [alumnoId] });
+      const guardado = String(fila.rows[0]?.nombre || '').trim();
+      if (guardado) nombres.add(guardado);
+    } catch {
+      // Sin tabla de alumnos no se puede completar el nombre: alcanza el del llamante.
+    }
+  }
+  const nombreEnBase = [...nombres][0] || '';
+  const set = new Set();
+  try {
+    const tareas = await db.execute({
+      sql: `SELECT t.materia_id FROM tareas t
+            WHERE t.materia_id IN (${idsMateria.map(() => '?').join(', ')}) AND t.con_nota = 1
+              AND NOT EXISTS (
+                SELECT 1 FROM notas_tareas nt
+                WHERE nt.tarea_id = t.id
+                  AND (nt.alumno_id = ? OR LOWER(nt.alumno) = LOWER(?))
+              )`,
+      args: [...idsMateria, alumnoId, nombreEnBase]
+    });
+    for (const fila of tareas.rows || []) set.add(fila.materia_id);
+    const parciales = await db.execute({
+      sql: `SELECT p.materia_id FROM parciales p
+            WHERE p.materia_id IN (${idsMateria.map(() => '?').join(', ')})
+              AND NOT EXISTS (
+                SELECT 1 FROM notas_parciales np
+                WHERE np.parcial_id = p.id
+                  AND (np.alumno_id = ? OR LOWER(np.alumno) = LOWER(?))
+              )`,
+      args: [...idsMateria, alumnoId, nombreEnBase]
+    });
+    for (const fila of parciales.rows || []) set.add(fila.materia_id);
+  } catch {
+    return null;
+  }
+  // Una tarea nueva de esta pasada puede traer nota en la libreta que la base
+  // todavía no conoce: su materia queda con pendiente hasta que se cargue.
+  for (const item of detectadas || []) {
+    if (item?.materiaId) set.add(item.materiaId);
+  }
+  return set;
+}
+
+async function leerProgresoCampus({ cliente, db, mapeos, detectadas, alumnoId, alumnoNombre }) {
   const nombreMateriaPorId = new Map(
     mapeos.map((m) => [m.coincidencia.materia.id, m.coincidencia.materia.nombre || ''])
   );
-  const libretas = await conPool(mapeos, 8, async ({ curso, coincidencia }) => {
+  // Si todas las notas ya están cargadas, la libreta no agrega nada: se
+  // saltea el pedido por materia (es la lectura que más pesaba del sync).
+  const pendientes = await materiasConPendientesDeNota({ db, mapeos, detectadas, alumnoId, alumnoNombre });
+  const mapeosConPendientes = pendientes
+    ? mapeos.filter((m) => pendientes.has(m.coincidencia.materia.id))
+    : mapeos;
+  const libretas = await conPool(mapeosConPendientes, 8, async ({ curso, coincidencia }) => {
     const materiaId = coincidencia.materia.id;
     try {
       const pagina = await cliente.pedir(UGR_RUTAS.libreta(curso.id));

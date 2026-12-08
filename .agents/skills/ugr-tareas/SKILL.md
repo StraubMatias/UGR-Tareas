@@ -13,7 +13,7 @@ estudio): Next.js 16, React 19, libsql, tests con `node:test`.
 | Tarea | Comando |
 |---|---|
 | Typecheck | `cmd /c node_modules\.bin\tsc.cmd --noEmit` |
-| Tests completos (~394) | `cmd /c node --test tests\**\*.test.mjs ugr-sync\test\**\*.test.mjs siu-sync\test\**\*.test.mjs` (equivale a `npm test`) |
+| Tests completos (~397) | `cmd /c node --test tests\**\*.test.mjs ugr-sync\test\**\*.test.mjs siu-sync\test\**\*.test.mjs` (equivale a `npm test`) |
 | Lint | `npm run lint` |
 | Migraciones DB | `npm run migrate` |
 | Sync UGR | `npm run ugr:login` y luego `npm run ugr:sync` (también `npm run ugr:cronogramas`) |
@@ -40,7 +40,8 @@ estudio): Next.js 16, React 19, libsql, tests con `node:test`.
   Unirlos por **nombre normalizado de materia**, nunca por ID cruce.
 - No mutar el array compartido `materias` en vistas (ranking, promoción y
   calendario derivan de él): los helpers deben devolver copias nuevas.
-- El tool `grep` con patterns de `.tsx` a veces devuelve vacío: leer el archivo
+- El tool `grep` con patterns de `.tsx` a veces devuelve vacío: leer el archivo directamente.
+- **Vercel**: el install va en `vercel.json` (`npm ci --legacy-peer-deps`, espejo de CI). El warning `Unknown env config "cache-dir"` del build de Vercel es del env de Vercel mismo: cosmético, no pelear con él.
   directo.
 
 ## Mapa de la lógica de negocio
