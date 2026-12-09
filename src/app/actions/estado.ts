@@ -287,6 +287,25 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
       }
     ], 'read');
 
+    // Material de estudio + clases grabadas sincronizado desde UGR Virtual.
+    // Fuera del batch (y con try/catch): la tabla no existe hasta que corre
+    // el primer sync de material; si falta, se muestra vacío.
+    let recursosMateria: { materia_id: string; tipo: string; titulo: string; url: string }[] = [];
+    try {
+      const resRecursosMateria = await db.execute({
+        sql: 'SELECT materia_id, tipo, titulo, url FROM recursos_materia ORDER BY materia_id, titulo',
+        args: []
+      });
+      recursosMateria = resRecursosMateria.rows.map((fila) => ({
+        materia_id: texto(fila.materia_id),
+        tipo: texto(fila.tipo),
+        titulo: texto(fila.titulo),
+        url: texto(fila.url)
+      }));
+    } catch {
+      // Tabla aún no creada: sin material para mostrar.
+    }
+
     const materiasArmadas = armarMaterias(
       resMaterias.rows,
       resTareas.rows,
@@ -335,9 +354,41 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
       if (CODIGOS_PLAN.has(codigo)) codigosPromocionadosUsuario.add(codigo);
     }
     // IDs de materias UGR que corresponden a materias promocionadas
+    
+    // Build reverse map: plan code -> array of UGR materia IDs
+    const codigosAMaterias: Record<string, string[]> = {};
+    for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
+      if (!codigoPlan) continue;
+      if (!codigosAMaterias[codigoPlan]) codigosAMaterias[codigoPlan] = [];
+      codigosAMaterias[codigoPlan].push(materiaId);
+    }
+    
+    // Determine which materia IDs to hide finals for,
+    // using both the name-matching map AND direct resProgreso codes
     const materiaIdsNoMostrar = new Set<string>();
+    
+    // First, from the name-matching map (materiaCodigoPorId)
     for (const [materiaId, codigoPlan] of materiaCodigoPorId.entries()) {
       if (codigoPlan && codigosPromocionadosUsuario.has(codigoPlan)) {
+        materiaIdsNoMostrar.add(materiaId);
+      }
+    }
+    
+    // Second, also check using direct materia_codigo from resProgreso
+    // This handles cases where name matching might fail
+    for (const fila of resProgreso.rows) {
+      const alumnoFila = textoONull(fila.alumno);
+      if (!alumnoFila) continue;
+      if (alumnoFila.toLowerCase() !== usuarioSesion.toLowerCase()) continue;
+      const estadoFila = texto(fila.estado);
+      if (!['aprobada', 'promocionada'].includes(estadoFila)) continue;
+      const codigo = texto(fila.materia_codigo);
+      if (!CODIGOS_PLAN.has(codigo)) continue;
+      // Add all materias with this plan code to the hide set
+      const materiasConEsteCodigo = Object.values(codigosAMaterias).flat().filter(
+        (mid) => materiaCodigoPorId.get(mid) === codigo
+      );
+      for (const materiaId of materiasConEsteCodigo) {
         materiaIdsNoMostrar.add(materiaId);
       }
     }
@@ -553,7 +604,8 @@ export async function obtenerEstadoCompleto(periodoIdSolicitado: string | null |
         grupoId: texto(fila.grupo_id),
         paraAlumno: texto(fila.para_alumno)
       })),
-      notasManualesCampus: Number(resNotasManualesCampus.rows[0]?.c || 0)
+      notasManualesCampus: Number(resNotasManualesCampus.rows[0]?.c || 0),
+      recursosMateria
     };
   } catch (error) {
     console.error('Error en obtenerEstadoCompleto:', error);

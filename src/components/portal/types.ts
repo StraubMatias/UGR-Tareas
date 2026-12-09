@@ -1,5 +1,6 @@
 export type PortalPestana =
   | 'alumnos'
+  | 'material'
   | 'materias'
   | 'plan'
   | 'parciales'
@@ -8,6 +9,16 @@ export type PortalPestana =
   | 'promocion'
   | 'historial'
   | 'admin';
+
+/** Recurso de una materia (clase grabada o material de estudio) sincronizado
+ *  desde el aula virtual UGR. */
+export interface RecursoMateriaTablero {
+  materia_id: string;
+  /** 'clase' (grabación/clase) o 'material' (PDF, guía, link, carpeta). */
+  tipo: string;
+  titulo: string;
+  url: string;
+}
 
 export interface Periodo {
   id: string;

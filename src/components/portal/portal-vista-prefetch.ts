@@ -4,6 +4,7 @@ import type { PortalPestana } from './types';
 
 const cargadoresVista: Partial<Record<PortalPestana, () => Promise<unknown>>> = {
   alumnos: () => import('../VistaAlumnos'),
+  material: () => import('../VistaMaterial'),
   materias: () => import('../VistaMaterias'),
   promocion: () => import('../VistaPromocion'),
   historial: () => import('../VistaHistorial'),

@@ -4,6 +4,7 @@ import dynamic from 'next/dynamic';
 import PortalVistaCarga from './PortalVistaCarga';
 
 export const VistaAlumnos = dynamic(() => import('../VistaAlumnos'), { loading: () => <PortalVistaCarga /> });
+export const VistaMaterial = dynamic(() => import('../VistaMaterial'), { loading: () => <PortalVistaCarga /> });
 export const VistaMaterias = dynamic(() => import('../VistaMaterias'), { loading: () => <PortalVistaCarga /> });
 export const VistaPromocion = dynamic(() => import('../VistaPromocion'), { loading: () => <PortalVistaCarga /> });
 export const VistaHistorial = dynamic(() => import('../VistaHistorial'), { loading: () => <PortalVistaCarga /> });

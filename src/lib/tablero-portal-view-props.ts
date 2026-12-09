@@ -29,6 +29,7 @@ export function buildPortalVistasCursadaProps(vm: TableroPortalViewModel): Porta
     finalesOcultosPorAlumno: datos.finalesOcultosPorAlumno ?? {},
     materiasMisCursadas,
     materiaRankingVisible,
+    recursosMateria: datos.recursosMateria,
     setMateriaRanking: ui.setMateriaRanking,
     proximoParcial: derivados.proximoParcial,
     materiaProximoParcial: derivados.materiaProximoParcial,

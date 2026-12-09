@@ -12,6 +12,7 @@ interface PortalNavProps {
 
 const PESTANAS: { id: PortalPestana; icon: string; label: string; labelSm?: string; activeClass: string }[] = [
   { id: 'alumnos', icon: '👥', label: 'Estado por Alumno', labelSm: 'Estado', activeClass: 'bg-blue-600/20 text-blue-300 border-blue-500/40' },
+  { id: 'material', icon: '📂', label: 'Material', labelSm: 'Material', activeClass: 'bg-emerald-600/20 text-emerald-300 border-emerald-500/40' },
   { id: 'materias', icon: '📚', label: 'Materias', activeClass: 'bg-blue-600/20 text-blue-300 border-blue-500/40' },
   { id: 'horarios', icon: '🗓️', label: 'Cronograma', activeClass: 'bg-cyan-600/20 text-cyan-300 border-cyan-500/40' },
   { id: 'plan', icon: '🧭', label: 'Plan de estudio', labelSm: 'Plan', activeClass: 'bg-amber-600/20 text-amber-300 border-amber-500/40' },

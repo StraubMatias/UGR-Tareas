@@ -8,6 +8,8 @@ interface PortalHeaderProps {
   periodoSeleccionado: string;
   onPeriodoChange: (id: string) => void;
   barraSesion?: ReactNode;
+  /** % de carrera (aprobadas + promocionadas del plan SIU sobre el total). */
+  porcentajeCarrera?: number | null;
 }
 
 export default function PortalHeader({
@@ -16,7 +18,8 @@ export default function PortalHeader({
   periodos,
   periodoSeleccionado,
   onPeriodoChange,
-  barraSesion
+  barraSesion,
+  porcentajeCarrera = null
 }: PortalHeaderProps) {
   return (
     <header className="portal-header max-w-9xl mx-auto mb-3 border border-t-0 px-2.5 py-2 sm:px-4 sm:py-2.5 rounded-b-xl">
@@ -29,9 +32,14 @@ export default function PortalHeader({
             {diasPagina} {diasPagina === 1 ? 'día' : 'días'}
           </span>
           {usuarioActual && (
-            <strong className="text-cyan-300 font-semibold bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded-md text-xs truncate max-w-[40vw] sm:max-w-[12rem]">
-              {usuarioActual}
-            </strong>
+            <>
+              <strong className="text-cyan-300 font-semibold bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded-md text-xs truncate max-w-[40vw] sm:max-w-[12rem]">
+                {usuarioActual}
+              </strong>
+              <span className="ml-2 text-sm text-gray-300">
+                Carrera: {porcentajeCarrera === null ? '—' : `${porcentajeCarrera}%`}
+              </span>
+            </>
           )}
           {usuarioActual && periodos.length > 0 && (
             <label className="ml-auto flex items-center shrink-0">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AvisoCampusMoodle, InvitacionGrupoEnviadaTablero, InvitacionGrupoTablero, Periodo } from '../components/portal/types';
+import type { AvisoCampusMoodle, InvitacionGrupoEnviadaTablero, InvitacionGrupoTablero, Periodo, RecursoMateriaTablero } from '../components/portal/types';
 import type { EventoCalendarioAcademico, EventoCronograma, Horario, Materia, Nota, Parcial } from '../core/cursada';
 
 export function useTableroEstadoDatos() {
@@ -24,6 +24,7 @@ export function useTableroEstadoDatos() {
   const [invitacionesGrupo, setInvitacionesGrupo] = useState<InvitacionGrupoTablero[]>([]);
   const [invitacionesGrupoEnviadas, setInvitacionesGrupoEnviadas] = useState<InvitacionGrupoEnviadaTablero[]>([]);
   const [notasManualesCampus, setNotasManualesCampus] = useState(0);
+  const [recursosMateria, setRecursosMateria] = useState<RecursoMateriaTablero[]>([]);
 
   return {
     materias,
@@ -63,6 +64,8 @@ export function useTableroEstadoDatos() {
     invitacionesGrupoEnviadas,
     setInvitacionesGrupoEnviadas,
     notasManualesCampus,
-    setNotasManualesCampus
+    setNotasManualesCampus,
+    recursosMateria,
+    setRecursosMateria
   };
 }

@@ -14,6 +14,7 @@ import {
   faseCronogramasOficiales,
   faseDetectar,
   fasePersistir,
+  faseRecursosMateria,
   imprimirResumenDetectado
 } from './lib/flujo-sync-comision.mjs';
 
@@ -86,6 +87,8 @@ async function main() {
   if (resultado.enlacesParciales > 0) {
     console.log(`🔗 Enlaces de parciales: ${resultado.enlacesParciales}.`);
   }
+
+  await faseRecursosMateria({ db, cliente, mapeos });
 
   if (flags.cronogramas) {
     await faseCronogramasOficiales({ db, cliente, mapeos });

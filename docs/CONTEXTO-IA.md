@@ -138,7 +138,7 @@ Botón **📜 Solicitudes** en la barra del portal (`BarraSesionPortal.tsx`) →
 ## Tests y calidad
 
 ```bash
-npm test          # tests/ + ugr-sync/test/
+npm test          # tests/ + ugr-sync/test/ + siu-sync/test/
 npm run build
 npm run lint
 ```

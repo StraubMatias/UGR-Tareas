@@ -98,6 +98,14 @@ export function useTableroPortal() {
     () => resolverMateriaRankingVisible(ui.materiaRanking, materiasMisCursadas),
     [ui.materiaRanking, materiasMisCursadas]
   );
+  // % de carrera: materias aprobadas/promocionadas (plan SIU Guaraní) sobre
+  // las 26 del plan de estudio. null hasta que hay sesión y progreso.
+  const porcentajeCarrera = useMemo(() => {
+    if (!acceso.usuarioActual || datos.progresoPlan.length === 0) return null;
+    const total = plan.planDeEstudio.length;
+    if (total === 0) return null;
+    return Math.round((plan.materiasAprobadasUsuario.length / total) * 100);
+  }, [acceso.usuarioActual, datos.progresoPlan, plan]);
 
   const { cargarBD } = useTableroCarga({
     periodoSeleccionado: datos.periodoSeleccionado,
@@ -128,6 +136,7 @@ export function useTableroPortal() {
     setInvitacionesGrupo: datos.setInvitacionesGrupo,
     setInvitacionesGrupoEnviadas: datos.setInvitacionesGrupoEnviadas,
     setNotasManualesCampus: datos.setNotasManualesCampus,
+    setRecursosMateria: datos.setRecursosMateria,
     setNotasInputs: datos.setNotasInputs,
     setNotasTareasInputs: datos.setNotasTareasInputs,
     setMateriaSel: admin.setMateriaSel,
@@ -369,6 +378,7 @@ export function useTableroPortal() {
     cerrarModalPassword,
     materiasMisCursadas,
     materiaRankingVisible,
+    porcentajeCarrera,
     tableroVacio
   };
 }

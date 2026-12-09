@@ -12,6 +12,8 @@ node_modules/
 /dist/
 *.tsbuildinfo
 next-env.d.ts
+.vercel/
+.turbo/
 
 # ── Entorno y secretos (NUNCA subir) ──────────────────────────
 # .env y derivados contienen credenciales; .env.example es la plantilla.

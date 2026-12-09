@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from 'react';
-import type { AvisoCampusMoodle, InvitacionGrupoEnviadaTablero, InvitacionGrupoTablero, Periodo } from '../components/portal/types';
+import type { AvisoCampusMoodle, InvitacionGrupoEnviadaTablero, InvitacionGrupoTablero, Periodo, RecursoMateriaTablero } from '../components/portal/types';
 import type { EventoCalendarioAcademico, EventoCronograma, Horario, Materia, Nota, Parcial } from '../core/cursada';
 
 export interface EstadoCompletoTablero {
@@ -32,6 +32,7 @@ export interface EstadoCompletoTablero {
   invitacionesGrupo?: InvitacionGrupoTablero[];
   invitacionesGrupoEnviadas?: InvitacionGrupoEnviadaTablero[];
   notasManualesCampus?: number;
+  recursosMateria?: RecursoMateriaTablero[];
 }
 
 export interface AplicarEstadoTableroCallbacks {
@@ -51,6 +52,7 @@ export interface AplicarEstadoTableroCallbacks {
   setInvitacionesGrupo: Dispatch<SetStateAction<InvitacionGrupoTablero[]>>;
   setInvitacionesGrupoEnviadas: Dispatch<SetStateAction<InvitacionGrupoEnviadaTablero[]>>;
   setNotasManualesCampus: Dispatch<SetStateAction<number>>;
+  setRecursosMateria: Dispatch<SetStateAction<RecursoMateriaTablero[]>>;
   setRolUsuario: Dispatch<SetStateAction<string | null>>;
   setOrigenCuenta: Dispatch<SetStateAction<string | null>>;
   setUgrUsuarioCuenta: Dispatch<SetStateAction<string | null>>;
@@ -86,6 +88,7 @@ export function aplicarEstadoTablero(
   cb.setInvitacionesGrupo(estado.invitacionesGrupo || []);
   cb.setInvitacionesGrupoEnviadas(estado.invitacionesGrupoEnviadas || []);
   cb.setNotasManualesCampus(Number(estado.notasManualesCampus) || 0);
+  cb.setRecursosMateria(estado.recursosMateria || []);
   if (estado.rol) cb.setRolUsuario(estado.rol);
   if (estado.origen) cb.setOrigenCuenta(estado.origen);
   if ('ugrUsuario' in estado) cb.setUgrUsuarioCuenta(estado.ugrUsuario || null);

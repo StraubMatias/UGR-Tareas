@@ -18,6 +18,7 @@ import {
   sincronizarCronogramasOficialesDesdeCampus,
   sincronizarEnlacesZoomHorarios
 } from '../../lib/cronograma-oficial.mjs';
+import { sincronizarRecursosMaterias } from '../../lib/recursos-materia.mjs';
 import { ejecutarHigieneCronograma } from '../../../database/cronograma-higiene.mjs';
 
 /** Lee tareas nuevas, avisos y datos auxiliares del campus (sin escribir). */
@@ -143,6 +144,19 @@ export async function fasePersistir({
     : 0;
 
   return { insertadas, avisosPublicados, eventosAgregados, enlacesTareas, enlacesParciales };
+}
+
+/** Clases grabadas + material de estudio de cada curso mapeado. */
+export async function faseRecursosMateria({ db, cliente, mapeos }) {
+  const resumen = await sincronizarRecursosMaterias({ db, cliente, mapeos });
+  if (resumen.cursos > 0 || resumen.sinLectura > 0 || resumen.alDia > 0) {
+    const piezas = [];
+    if (resumen.alDia > 0) piezas.push(`${resumen.alDia} curso(s) al día (no releídos)`);
+    if (resumen.cursos > 0) piezas.push(`${resumen.recursos} recurso(s) en ${resumen.cursos} curso(s)`);
+    if (resumen.sinLectura > 0) piezas.push(`${resumen.sinLectura} curso(s) sin lectura`);
+    console.log(`📂 Material de estudio: ${piezas.join(', ')}.`);
+  }
+  return resumen;
 }
 
 /** PDF/Word oficiales + Zoom + higiene de ruido UGR. */

@@ -440,6 +440,16 @@ export async function sincronizarLoteMateriasDelAlumno({
       mapeos: typeof mapeosLote;
     }) => Promise<number>;
     await sincronizarEnlacesZoomHorarios({ db, cliente, mapeos: mapeosLote });
+
+    // Clases grabadas + material de estudio de cada curso (TTL interno: si el
+    // material se sincronizó hace poco, no vuelve a leer las páginas).
+    try {
+      const { sincronizarRecursosMaterias } = await import('../../ugr-sync/lib/recursos-materia.mjs');
+      await sincronizarRecursosMaterias({ db, cliente, mapeos: mapeosLote });
+    } catch (error) {
+      // Que el material falle no corta el resto del sync.
+      console.error('No se pudo sincronizar el material de estudio:', error instanceof Error ? error.message : error);
+    }
   }
 
   const eventosInsertadosAvisos = 0;

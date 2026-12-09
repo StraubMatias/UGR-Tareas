@@ -11,6 +11,7 @@ export default function TableroPortalEncabezado({ vm }: { vm: TableroPortalViewM
     <PortalHeader
       usuarioActual={acceso.usuarioActual}
       diasPagina={diasPagina}
+      porcentajeCarrera={vm.porcentajeCarrera}
       periodos={datos.periodos}
       periodoSeleccionado={datos.periodoSeleccionado}
       onPeriodoChange={datos.setPeriodoSeleccionado}

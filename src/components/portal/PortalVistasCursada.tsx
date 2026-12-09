@@ -1,9 +1,10 @@
-import type { InvitacionGrupoEnviadaTablero, PortalPestana } from './types';
+import type { InvitacionGrupoEnviadaTablero, PortalPestana, RecursoMateriaTablero } from './types';
 import type { calcularDerivadosPlanEstudio } from '../../lib/plan-estudio-derivados';
 import type { useTableroAcciones } from '../../hooks/useTableroAcciones';
 import ProximoParcialAside from './ProximoParcialAside';
 import {
   VistaAlumnos,
+  VistaMaterial,
   VistaMaterias,
   VistaPromocion,
   VistaHistorial,
@@ -42,6 +43,8 @@ export interface PortalVistasCursadaProps {
   /** Clave: alumno en minúsculas; valor: ids de tareas (finales) a ocultar en su vista. */
   finalesOcultosPorAlumno: Record<string, string[]>;
   materiasMisCursadas: Materia[];
+  /** Material de estudio + clases grabadas sincronizado desde UGR Virtual. */
+  recursosMateria: RecursoMateriaTablero[];
   materiaRankingVisible: string;
   setMateriaRanking: Dispatch<SetStateAction<string>>;
   proximoParcial?: Parcial;
@@ -113,6 +116,7 @@ export default function PortalVistasCursada({
   invitacionesGrupoEnviadas,
   finalesOcultosPorAlumno,
   materiasMisCursadas,
+  recursosMateria,
   materiaRankingVisible,
   setMateriaRanking,
   proximoParcial,
@@ -224,6 +228,13 @@ export default function PortalVistasCursada({
           )}
           {vistaAlumnosComun}
         </div>
+      )}
+
+      {pestana === 'material' && (
+        <VistaMaterial
+          materias={materiasMisCursadas}
+          recursosMateria={recursosMateria}
+        />
       )}
 
       {pestana === 'materias' && (
